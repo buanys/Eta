@@ -44,14 +44,22 @@ internal class MemoryRepository(
     suspend fun search(query: String, limit: Int = 20): List<MemoryEntry> {
         val trimmed = query.trim().replace("\"", "")
         if (trimmed.isEmpty()) return emptyList()
+        // FTS5 的 MATCH 左操作数必须是表名本身；一旦起了别名（AS f），
+        // 再用 memory_fts 就会报 no such column，而且会被吞成空结果。
         val sql = "SELECT e.* FROM memory_entries e " +
-            "JOIN memory_fts f ON e.rowid = f.rowid " +
+            "JOIN memory_fts ON e.rowid = memory_fts.rowid " +
             "WHERE memory_fts MATCH ? AND e.scope = ? AND e.status = ? " +
             "ORDER BY e.updated_at DESC LIMIT ?"
         val args = arrayOf<Any>(trimmed, scope, MemoryEntry.STATUS_ACTIVE, limit)
-        return runCatching { dao.searchRaw(SimpleSQLiteQuery(sql, args)) }
+        val byFts = runCatching { dao.searchRaw(SimpleSQLiteQuery(sql, args)) }
             .getOrElse { emptyList() }
-            .map { it.toModel() }
+        // FTS 未命中（索引未跟进、分词边界）时退回子串匹配，
+        // 免得「明明记过却搜不到」被模型读成「没有记忆」。
+        val rows = byFts.ifEmpty {
+            runCatching { dao.searchLike(scope, MemoryEntry.STATUS_ACTIVE, trimmed, limit) }
+                .getOrElse { emptyList() }
+        }
+        return rows.map { it.toModel() }
     }
 
     /** 近段时间被用到过的条目，作为召回的一路。 */

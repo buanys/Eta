@@ -25,6 +25,15 @@ internal class FakeMemoryDao : MemoryDao {
 
     override suspend fun searchRaw(query: SupportSQLiteQuery): List<MemoryEntryEntity> = searchResult
 
+    override suspend fun searchLike(
+        scope: String,
+        status: String,
+        query: String,
+        limit: Int,
+    ): List<MemoryEntryEntity> = entries.values
+        .filter { it.scope == scope && it.status == status && it.content.contains(query) }
+        .take(limit)
+
     override suspend fun recentlyHit(scope: String, since: Long, limit: Int): List<MemoryEntryEntity> =
         emptyList()
 

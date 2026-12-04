@@ -41,6 +41,13 @@ internal interface MemoryDao {
     @RawQuery
     suspend fun searchRaw(query: SupportSQLiteQuery): List<MemoryEntryEntity>
 
+    /** FTS 不可用或未命中时的兜底：子串匹配。 */
+    @Query(
+        "SELECT * FROM memory_entries WHERE scope = :scope AND status = :status " +
+            "AND content LIKE '%' || :query || '%' ORDER BY updated_at DESC LIMIT :limit",
+    )
+    suspend fun searchLike(scope: String, status: String, query: String, limit: Int): List<MemoryEntryEntity>
+
     @Query(
         "SELECT * FROM memory_entries WHERE scope = :scope AND status = 'active' " +
             "AND last_hit_at IS NOT NULL AND last_hit_at >= :since " +
