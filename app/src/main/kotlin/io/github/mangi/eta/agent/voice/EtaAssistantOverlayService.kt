@@ -58,6 +58,11 @@ import io.github.mangi.eta.core.trace.TraceFeature
 import io.github.mangi.eta.core.trace.TraceSpanName
 import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.runtime.AgentConversationIdentity
+import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.ConversationEntity
+import io.github.mangi.eta.data.db.ConversationMessageEntity
+import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
@@ -132,7 +137,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             },
         )
     }
-    private val conversationKey = "eta_assistant_${UUID.randomUUID()}"
+    /**
+     * 语音助手固定使用同一个会话。唤起、退出、再唤起都应该接着上一次，
+     * 而不是每次生成一个新的随机 key 然后从零开始。
+     */
+    private val conversationKey = "eta_assistant"
     private var conversationHistory = emptyList<AgentModelClient.ConversationMessage>()
 
     private var windowManager: WindowManager? = null
@@ -509,6 +518,96 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         submitPrompt(prompt)
     }
 
+    /**
+     * 服务重建后，从该会话的消息表恢复历史。
+     *
+     * 不能读上下文检查点：语音 run 每轮传进去的历史是空的，检查点里只剩
+     * 最后一条 assistant 回复，没有 user。消息表存的才是完整对话。
+     */
+    private suspend fun restoreConversationHistory() {
+        if (conversationHistory.isNotEmpty()) return
+        val conversationId = AgentConversationIdentity.archiveConversationId(
+            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
+            conversationKey,
+        )
+        val rows = runCatching {
+            EtaDatabase.get(this).conversationDao().legacyMessageRowsPage(conversationId, 400, 0)
+        }.getOrNull().orEmpty()
+        val restored = rows.mapNotNull { row ->
+            if (row.content.isBlank()) return@mapNotNull null
+            when (row.type) {
+                "user" -> AgentModelClient.ConversationMessage(role = "user", content = row.content)
+                "assistant" -> AgentModelClient.ConversationMessage(role = "assistant", content = row.content)
+                else -> null
+            }
+        }
+        if (restored.isNotEmpty()) {
+            conversationHistory = restored
+        }
+    }
+
+    /**
+     * 语音自己把这一轮落进消息表。
+     *
+     * 以前只有主界面启动时导入归档，语音侧恢复历史又依赖导入结果，
+     * 形成单向依赖：主界面没开，语音就永远没有历史。写在这里之后，
+     * 语音自成闭环，主界面的导入退化成清理残余归档。
+     */
+    private suspend fun persistAssistantRun(prompt: String, result: AgentRuntimeWire.RunResult) {
+        val answer = result.content.ifBlank {
+            result.transcript.lastOrNull { it.role == "assistant" }?.content.orEmpty()
+        }
+        if (answer.isBlank()) return
+        val conversationId = AgentConversationIdentity.archiveConversationId(
+            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
+            conversationKey,
+        )
+        val dao = EtaDatabase.get(this).conversationDao()
+        val now = System.currentTimeMillis()
+        runCatching {
+            val existing = dao.conversationMetadataRow(conversationId)
+            dao.insertConversationRow(
+                ConversationEntity(
+                    id = conversationId,
+                    title = existing?.title?.takeIf { it.isNotBlank() }
+                        ?: prompt.trim().take(20).ifBlank { "语音助手" },
+                    thinkingEnabled = existing?.thinkingEnabled ?: false,
+                    reasoningEffort = existing?.reasoningEffort ?: ReasoningEffort.DEFAULT.wireValue,
+                    appliedRuntimeRunIdsJson = existing?.appliedRuntimeRunIdsJson ?: "[]",
+                    roleplayJson = existing?.roleplayJson ?: "",
+                    revisionsJson = existing?.revisionsJson ?: "",
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now,
+                    modelId = existing?.modelId,
+                    isPinned = existing?.isPinned ?: false,
+                ),
+            )
+            var index = dao.maxMessageSortIndex(conversationId) + 1
+            dao.insertMessageRow(
+                ConversationMessageEntity(
+                    id = "user-${result.runId}",
+                    conversationId = conversationId,
+                    sortIndex = index++,
+                    type = "user",
+                    content = prompt,
+                ),
+            )
+            dao.insertMessageRow(
+                ConversationMessageEntity(
+                    id = "assistant-${result.runId}",
+                    conversationId = conversationId,
+                    sortIndex = index,
+                    type = "assistant",
+                    content = answer,
+                ),
+            )
+        }.onFailure { failure ->
+            AndroidAgentLogger.warnThrottled("voice_persist_failed") {
+                "语音会话落库失败 run=${result.runId}: ${failure.javaClass.simpleName}"
+            }
+        }
+    }
+
     private fun submitPrompt(prompt: String) = submitPromptInternal(prompt, fromSpeech = false)
 
     private fun submitPromptInternal(prompt: String, fromSpeech: Boolean) {
@@ -532,6 +631,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         )
         updateSoftInput(visible = false)
         runJob = scope.launch {
+            restoreConversationHistory()
             val speechConfig = if (fromSpeech) SpeechSettingsRepository.settings() else null
             val screen = capture?.snapshot() ?: EtaAssistantScreenContext.Snapshot()
             val runImages = listOfNotNull(screen.image)
@@ -573,8 +673,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     conversationHistory = result.contextSnapshot.messages
                 } else if (result.ok) {
                     conversationHistory = conversationHistory +
-                        AgentModelClient.buildUserHistoryMessage(normalized, runImages) + result.transcript
+                        AgentModelClient.buildUserHistoryMessage(normalized, runImages) +
+                        result.transcript
                 }
+                persistAssistantRun(normalized, result)
                 if (result.ok) {
                     uiState = uiState.copy(
                         phase = EtaVoicePhase.READY,
