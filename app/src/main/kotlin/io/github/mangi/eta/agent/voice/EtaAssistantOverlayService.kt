@@ -184,6 +184,12 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        // 历史和面板内容在服务创建时就恢复，不能等到用户发第一条消息——
+        // 唤起后还没说话时，面板也应该是上一次的样子。
+        scope.launch {
+            restoreConversationHistory()
+            restoreUiMessages()
+        }
         scope.launch(Dispatchers.Main.immediate) {
             SpeechSettingsRepository.settingsFlow().collect { settings ->
                 val wasEnabled = speechSettings?.recognitionEnabled == true
