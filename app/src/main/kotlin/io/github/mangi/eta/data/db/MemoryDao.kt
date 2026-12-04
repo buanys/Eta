@@ -71,6 +71,8 @@ internal interface MemoryDao {
     @Insert
     suspend fun insertAudit(audit: MemoryAuditEntity)
 
-    @Query("SELECT * FROM memory_audit WHERE entry_id = :entryId ORDER BY at DESC")
+    // 按插入顺序（隐式 rowid）而不是 at 排序：同一毫秒内的多条审计
+    // 用 at 排不稳定，冲突时会取错 lastActor。
+    @Query("SELECT * FROM memory_audit WHERE entry_id = :entryId ORDER BY rowid DESC")
     suspend fun auditFor(entryId: String): List<MemoryAuditEntity>
 }
