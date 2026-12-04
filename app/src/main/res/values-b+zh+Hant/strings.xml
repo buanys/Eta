@@ -1510,4 +1510,9 @@
   <string name="memory_scope_assistant">助理</string>
   <string name="memory_conflict">已被修改，已重新整理為最新</string>
   <string name="memory_missing">這條記憶已不存在</string>
+  <string name="memory_kind">類型</string>
+  <string name="memory_source_user">使用者</string>
+  <string name="memory_source_import">匯入</string>
+  <string name="memory_source_model">模型</string>
+  <string name="memory_source_tool">工具</string>
 </resources>

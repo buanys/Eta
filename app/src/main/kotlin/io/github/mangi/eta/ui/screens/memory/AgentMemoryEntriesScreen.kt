@@ -133,7 +133,8 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                                 color = MiuixTheme.colorScheme.error,
                             )
                         }
-                        DetailLine(stringResource(R.string.memory_source), kindLabel(current.second.kind))
+                        DetailLine(stringResource(R.string.memory_kind), kindLabel(current.second.kind))
+                        DetailLine(stringResource(R.string.memory_source), sourceLabel(current.second.source))
                         DetailLine("subject", current.second.subject)
                         DetailLine(stringResource(R.string.memory_confidence), formatConfidence(current.second.confidence))
                         DetailLine(stringResource(R.string.memory_revision), current.second.revision.toString())
@@ -433,6 +434,16 @@ private fun kindLabel(kind: MemoryKind): String = when (kind) {
     MemoryKind.TABOO -> "禁忌"
     MemoryKind.INFERENCE -> "推断"
 }
+
+@Composable
+private fun sourceLabel(source: MemorySource): String = stringResource(
+    when (source) {
+        MemorySource.USER -> R.string.memory_source_user
+        MemorySource.IMPORT -> R.string.memory_source_import
+        MemorySource.MODEL -> R.string.memory_source_model
+        MemorySource.TOOL -> R.string.memory_source_tool
+    },
+)
 
 private fun kindColor(kind: MemoryKind, normal: androidx.compose.ui.graphics.Color, warn: androidx.compose.ui.graphics.Color) =
     when (kind) {

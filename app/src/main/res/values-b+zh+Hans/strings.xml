@@ -1613,4 +1613,9 @@
   <string name="memory_scope_assistant">助理</string>
   <string name="memory_conflict">已被修改，已刷新为最新</string>
   <string name="memory_missing">这条记忆已不存在</string>
+  <string name="memory_kind">类型</string>
+  <string name="memory_source_user">用户</string>
+  <string name="memory_source_import">导入</string>
+  <string name="memory_source_model">模型</string>
+  <string name="memory_source_tool">工具</string>
 </resources>

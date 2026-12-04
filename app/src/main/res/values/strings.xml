@@ -1632,4 +1632,9 @@
   <string name="memory_scope_assistant">Assistant</string>
   <string name="memory_conflict">Changed elsewhere, refreshed to the latest</string>
   <string name="memory_missing">This memory no longer exists</string>
+  <string name="memory_kind">Type</string>
+  <string name="memory_source_user">User</string>
+  <string name="memory_source_import">Imported</string>
+  <string name="memory_source_model">Model</string>
+  <string name="memory_source_tool">Tool</string>
 </resources>
