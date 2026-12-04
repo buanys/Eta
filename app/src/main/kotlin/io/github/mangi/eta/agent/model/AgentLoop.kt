@@ -7,6 +7,10 @@ import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.trace.PrefixFingerprint
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -48,6 +52,7 @@ internal class AgentLoop(
     private val transcript: JSONArray = JSONArray(),
     private val systemCount: Int = 0,
     private val operationId: String = sessionId,
+    private val traceId: String = operationId,
     private val onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
     private val onTranscript: (List<AgentModelClient.ConversationMessage>) -> Unit = {},
     private val purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
@@ -125,6 +130,20 @@ internal class AgentLoop(
         publishedTranscriptSize = transcript.length()
     }
 
+    /**
+     * 每轮把 tools / system / history 三段各哈希一次，写进轨迹。
+     * 命中率低时，对比相邻两轮的指纹就能看出是哪一段在变。
+     */
+    private fun recordPrefixFingerprint(round: Int, messages: JSONArray, tools: JSONArray) {
+        val parts = PrefixFingerprint.of(messages, tools, systemCount)
+        startTraceSpan(
+            name = TraceSpanName.MODEL_PREFIX,
+            feature = TraceFeature.CHAT,
+            traceId = traceId,
+            attributes = parts.attributes() + ("round" to round.toString()),
+        ).finish()
+    }
+
     fun compactOnly(): Result {
         context.compact(force = true)
         return Result("", "", emptySet())
@@ -154,10 +173,26 @@ internal class AgentLoop(
                 roundTools.optJSONObject(index)?.optJSONObject("function")?.optString("name")
             }
             publishTranscript()
-            if (purpose.allowsTools) context.compact()
+            if (purpose.allowsTools) {
+                val pruned = context.prune()
+                if (pruned.changed) {
+                    startTraceSpan(
+                        name = TraceSpanName.CONTEXT_PRUNED,
+                        feature = TraceFeature.CHAT,
+                        traceId = traceId,
+                        attributes = mapOf(
+                            "cutoff" to pruned.cutoff.toString(),
+                            "reclaimed" to pruned.reclaimedChars.toString(),
+                            "reclaimed_tokens" to pruned.reclaimedTokens.toString(),
+                        ),
+                    ).finish()
+                }
+                context.compact()
+            }
             val requestMessages = AssistantScreenContextProjection.project(
                 roleplayContext?.projectMessages(messages) ?: messages,
             )
+            recordPrefixFingerprint(round, requestMessages, roundTools)
             var roundInputTokens: Int? = null
             var roundUsage: AgentTokenUsage? = null
             var stepStartedAtMs = monotonicNowMs()
@@ -458,12 +493,23 @@ internal class AgentLoop(
                     index += 1
                 }
                 if (parallelBatch.size == 1) {
-                    outcomes += executeTool(round, parallelBatch.single())
+                    val call = parallelBatch.single()
+                    outcomes += startTraceSpan(
+                        name = TraceSpanName.TOOL_EXECUTE,
+                        feature = TraceFeature.CHAT,
+                        traceId = traceId,
+                        attributes = mapOf("tool" to call.name),
+                    ).run { executeTool(round, call) }
                 } else {
                     outcomes += executeParallelSubagents(round, parallelBatch)
                 }
             } else {
-                outcomes += executeTool(round, current.copy(round = round))
+                outcomes += startTraceSpan(
+                    name = TraceSpanName.TOOL_EXECUTE,
+                    feature = TraceFeature.CHAT,
+                    traceId = traceId,
+                    attributes = mapOf("tool" to current.name),
+                ).run { executeTool(round, current.copy(round = round)) }
                 index += 1
             }
         }

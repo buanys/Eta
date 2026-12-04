@@ -27,8 +27,11 @@ import androidx.room.migration.Migration
         UserPersonaEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
+        UsageEventEntity::class,
+        TraceSpanEntity::class,
+        TraceGoldenPathEntity::class,
     ],
-    version = 30,
+    version = 32,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -39,6 +42,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun mcpServerDao(): McpServerDao
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun usageEventDao(): UsageEventDao
+    abstract fun traceDao(): TraceDao
 
     companion object {
         @Volatile
@@ -76,6 +81,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_27_28,
                         MIGRATION_28_29,
                         MIGRATION_29_30,
+                        MIGRATION_30_31,
+                        MIGRATION_31_32,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -218,6 +225,58 @@ internal abstract class EtaDatabase : RoomDatabase() {
         internal val MIGRATION_29_30 = Migration(29, 30) { database ->
             database.execSQL(
                 "ALTER TABLE scheduled_tasks ADD COLUMN show_running_notification INTEGER NOT NULL DEFAULT 0"
+            )
+        }
+
+        internal val MIGRATION_30_31 = Migration(30, 31) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS usage_events (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "time_ms INTEGER NOT NULL, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "message_id TEXT NOT NULL, " +
+                    "provider_id TEXT, " +
+                    "model_id TEXT, " +
+                    "model_label TEXT, " +
+                    "request_kind TEXT NOT NULL, " +
+                    "input_tokens INTEGER NOT NULL, " +
+                    "cached_tokens INTEGER NOT NULL, " +
+                    "cache_write_tokens INTEGER NOT NULL, " +
+                    "output_tokens INTEGER NOT NULL, " +
+                    "reasoning_tokens INTEGER NOT NULL, " +
+                    "step_count INTEGER NOT NULL, " +
+                    "llm_ms INTEGER NOT NULL)"
+            )
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_usage_events_time_ms ON usage_events (time_ms)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_usage_events_model_id ON usage_events (model_id)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_usage_events_conversation_id ON usage_events (conversation_id)")
+            database.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_usage_events_message_id_request_kind " +
+                    "ON usage_events (message_id, request_kind)"
+            )
+        }
+
+        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS trace_spans (" +
+                    "span_id TEXT NOT NULL PRIMARY KEY, " +
+                    "trace_id TEXT NOT NULL, " +
+                    "parent_span_id TEXT, " +
+                    "name TEXT NOT NULL, " +
+                    "feature TEXT NOT NULL, " +
+                    "started_at_ms INTEGER NOT NULL, " +
+                    "ended_at_ms INTEGER, " +
+                    "status TEXT NOT NULL, " +
+                    "attributes_json TEXT NOT NULL)"
+            )
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_trace_spans_trace_id ON trace_spans (trace_id)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_trace_spans_started_at_ms ON trace_spans (started_at_ms)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_trace_spans_feature ON trace_spans (feature)")
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS trace_golden_paths (" +
+                    "feature TEXT NOT NULL PRIMARY KEY, " +
+                    "span_names_json TEXT NOT NULL, " +
+                    "updated_at_ms INTEGER NOT NULL)"
             )
         }
 

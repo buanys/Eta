@@ -53,6 +53,8 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
+import io.github.mangi.eta.ui.screens.settings.UsageStatsScreen
+import io.github.mangi.eta.ui.screens.settings.TraceScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
@@ -797,6 +799,12 @@ fun AgentAppRoot(
                             onNavigate = { route -> pushRoute(route) },
                             onBack = ::popRoute
                         )
+                    }
+                    entry<AppRoute.UsageStats>(swipeDismiss = activeSwipeDismiss) {
+                        UsageStatsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.Trace>(swipeDismiss = activeSwipeDismiss) {
+                        TraceScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.CommunityCatalog>(swipeDismiss = activeSwipeDismiss) {
                         CommunityCatalogScreen(

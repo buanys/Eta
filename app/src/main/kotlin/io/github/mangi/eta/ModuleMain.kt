@@ -9,6 +9,7 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.hook.support.HookInstallation
 import io.github.mangi.eta.core.ModuleConfig
 import io.github.mangi.eta.core.ModuleLogger
+import io.github.mangi.eta.core.ModuleTrace
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.hook.aimemory.ColorOsMemoryHooks
 import io.github.mangi.eta.hook.colordirect.ColorDirectHooks
@@ -42,6 +43,8 @@ class ModuleMain : XposedModule() {
             null
         }
         Prefs.attachRemote(remotePreferences)
+        ModuleTrace.attach(remotePreferences)
+        ModuleTrace.record(param.processName, "loaded", "framework=$frameworkName")
         logger.debug {
             "模块已加载 process=${param.processName}, framework=$frameworkName($frameworkVersionCode), api=$apiVersion"
         }
@@ -106,6 +109,7 @@ class ModuleMain : XposedModule() {
     private fun recordInstallation(installation: HookInstallation) {
         hookHandles += installation.handles
         logger.scoped(installation.report.group).info(installation.report.summary())
+        ModuleTrace.record(currentProcessName ?: "unknown", "install", installation.report.group)
     }
 
     private fun isCurrentPackageProcess(packageName: String): Boolean {

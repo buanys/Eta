@@ -40,6 +40,12 @@ internal interface ProviderDao {
     )
     suspend fun providerByModelId(modelId: String): ProviderWithModels?
 
+    @Query(
+        "SELECT provider_id AS providerId, display_name AS displayName " +
+            "FROM provider_models WHERE id = :modelId LIMIT 1"
+    )
+    suspend fun modelIdentity(modelId: String): ModelIdentityRow?
+
     @Query("SELECT * FROM provider_models WHERE provider_id = :providerId ORDER BY sort_order ASC")
     fun modelsFlow(providerId: String): Flow<List<ProviderModelEntity>>
 

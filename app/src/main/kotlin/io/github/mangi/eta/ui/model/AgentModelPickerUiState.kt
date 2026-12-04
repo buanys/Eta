@@ -72,6 +72,7 @@ internal data class SessionStatsSummaryUi(
     val subagentOutputTokens: Int = 0,
     val ttlOrPrefixMissTokens: Int = 0,
     val compactionRepayTokens: Int = 0,
+    val newContentTokens: Int = 0,
     val hasTokenUsage: Boolean = false,
 ) {
     val totalTokens: Int
@@ -346,6 +347,7 @@ internal fun deriveSessionStatsSummary(messages: List<AgentChatMessageUi>): Sess
         subagentOutputTokens = subagentOutputTokens,
         ttlOrPrefixMissTokens = diagnostics.attribution.ttlOrPrefixMissTokens,
         compactionRepayTokens = diagnostics.attribution.compactionRepayTokens,
+        newContentTokens = diagnostics.attribution.newContentTokens,
         hasTokenUsage = hasTokenUsage,
     )
 }

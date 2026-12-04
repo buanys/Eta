@@ -10,6 +10,9 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentExecutionService
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -396,6 +399,12 @@ internal object ScheduledTaskRunner {
             }
         }
         val runResult = try {
+            startTraceSpan(
+                name = TraceSpanName.UI_SEND,
+                feature = TraceFeature.SCHEDULED,
+                traceId = request.runId,
+                attributes = mapOf("source" to "scheduled"),
+            ).finish()
             AgentRuntimeClient(context, AndroidAgentLogger).run(request) { _ -> }
         } finally {
             watchdog.cancel()

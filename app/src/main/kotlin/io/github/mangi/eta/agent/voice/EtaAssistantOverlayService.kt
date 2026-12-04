@@ -54,6 +54,9 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.model.AppearanceSettings
@@ -538,6 +541,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 conversationKey = conversationKey,
                 title = normalized.take(40),
             )
+            startTraceSpan(
+                name = TraceSpanName.UI_SEND,
+                feature = TraceFeature.CHAT,
+                attributes = mapOf("source" to "voice"),
+            ).finish()
             val result = runtimeClient.run(
                 request = AgentRuntimeWire.RunRequest(
                     runId = runId,

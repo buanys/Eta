@@ -12,9 +12,13 @@ import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMetadata
 import io.github.mangi.eta.data.db.ConversationDao
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.UsageEventEntity
 import io.github.mangi.eta.data.db.openTextStream
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.ConversationSearchRepository
@@ -89,10 +93,16 @@ internal object AgentConversationStore {
         saveMutex.withLock {
             withContext(Dispatchers.IO) {
                 var phase = "read_metadata"
+                val persistSpan = startTraceSpan(
+                    name = TraceSpanName.PERSIST_SAVE,
+                    feature = TraceFeature.CHAT,
+                    attributes = mapOf("conversations" to current.size.toString()),
+                )
                 try {
                     val database = EtaDatabase.get(appContext)
                     val dao = database.conversationDao()
                     database.withTransaction {
+                        val usageEvents = mutableListOf<UsageEventEntity>()
                         val stored = dao.conversationIdentities().associateBy { it.id }
                         phase = "delete_conversations"
                         (stored.keys - current.keys).forEach { dao.deleteConversation(it) }
@@ -135,6 +145,14 @@ internal object AgentConversationStore {
                                 phase = "write_checkpoint"
                                 dao.updateContextCheckpoint(id, history, journal)
                             }
+                            val usageIdentity = state.modelId?.let { modelId ->
+                                val model = database.providerDao().modelIdentity(modelId)
+                                UsageIdentity(
+                                    modelId = modelId,
+                                    providerId = model?.providerId,
+                                    label = model?.displayName,
+                                )
+                            }
                             val oldMessages = old?.messages.orEmpty()
                             var prefix = 0
                             val aligned = old != null && old.messageStartIndex == state.messageStartIndex &&
@@ -154,6 +172,7 @@ internal object AgentConversationStore {
                                     val row = state.messages[index].toEntityOrNull(id, state.messageStartIndex + index) ?: continue
                                     phase = "write_message"
                                     dao.insertMessages(listOf(row))
+                                    row.toUsageEvent(usageIdentity)?.let(usageEvents::add)
                                 }
                             }
                             if (state.roleplay != null && state.roleplayMessages.revisions != old?.roleplayMessages?.revisions) {
@@ -167,6 +186,10 @@ internal object AgentConversationStore {
                                 }
                             }
                         }
+                        if (usageEvents.isNotEmpty()) {
+                            phase = "write_usage"
+                            database.usageEventDao().insertIgnoringConflicts(usageEvents)
+                        }
                         phase = "write_selection"
                         val selected = selectedConversationId?.takeIf { it in current }
                             ?: current.maxByOrNull { it.value.updatedAt }?.key
@@ -179,7 +202,10 @@ internal object AgentConversationStore {
                     AndroidAgentLogger.error(
                         "Agent conversation persistence failed: phase=$phase type=${failure.safeLogType()}\n${failure.safeStackTrace()}",
                     )
+                    persistSpan.fail(failure.safeLogType().ifBlank { "unknown" })
                     throw failure
+                } finally {
+                    persistSpan.finish()
                 }
             }
         }
@@ -436,6 +462,53 @@ internal object AgentConversationStore {
 
     private val ConversationMetadata.reasoningEffortValue: ReasoningEffort
         get() = ReasoningEffort.fromWireValue(reasoningEffort) ?: ReasoningEffort.DEFAULT
+
+    private data class UsageIdentity(
+        val modelId: String?,
+        val providerId: String?,
+        val label: String?,
+    )
+
+    /**
+     * 只把带用量的助手回复与上下文压缩通知记成用量事件。
+     * 事件用 message_id + request_kind 去重：流式保存会反复重写同一条消息，
+     * 冲突时由 DAO 忽略，不会重复计数。
+     */
+    private fun ConversationMessageEntity.toUsageEvent(
+        identity: UsageIdentity?,
+        now: Long = System.currentTimeMillis(),
+    ): UsageEventEntity? {
+        val requestKind = when (type) {
+            TYPE_ASSISTANT -> io.github.mangi.eta.agent.runtime.AgentTokenUsage.REQUEST_KIND_CHAT
+            TYPE_SYSTEM_NOTICE -> if (content == SystemNoticeCode.ContextCompaction.wireValue) {
+                io.github.mangi.eta.agent.runtime.AgentTokenUsage.REQUEST_KIND_COMPACTION
+            } else {
+                return null
+            }
+            else -> return null
+        }
+        if (inputTokens == null && outputTokens == null && cachedTokens == null &&
+            cacheWriteTokens == null && reasoningTokens == null
+        ) {
+            return null
+        }
+        return UsageEventEntity(
+            timeMs = now,
+            conversationId = conversationId,
+            messageId = id,
+            providerId = identity?.providerId,
+            modelId = identity?.modelId,
+            modelLabel = identity?.label,
+            requestKind = requestKind,
+            inputTokens = inputTokens ?: 0,
+            cachedTokens = cachedTokens ?: 0,
+            cacheWriteTokens = cacheWriteTokens ?: 0,
+            outputTokens = outputTokens ?: 0,
+            reasoningTokens = reasoningTokens ?: 0,
+            stepCount = stepCount ?: 0,
+            llmMs = llmMs ?: 0L,
+        )
+    }
 
     private fun AgentChatMessageUi.toEntityOrNull(
         conversationId: String,

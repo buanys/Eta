@@ -473,6 +473,18 @@ private fun SettingsPageContent(
                     startAction = { SettingsIcon(Icons.Rounded.Cloud) },
                     onClick = { onNavigate(AppRoute.ModelProviders) },
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.usage_stats_title),
+                    summary = stringResource(R.string.usage_stats_setting_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Dashboard) },
+                    onClick = { onNavigate(AppRoute.UsageStats) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.trace_title),
+                    summary = stringResource(R.string.trace_setting_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Psychology) },
+                    onClick = { onNavigate(AppRoute.Trace) },
+                )
                 SwitchPref(
                     context = context,
                     prefs = agentPrefs,

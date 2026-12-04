@@ -7,6 +7,9 @@ import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.tool.chat.ConversationHistoryTool
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
@@ -103,6 +106,12 @@ internal class AgentRuntimeRunExecutor(
 
         // 失败清理需要在 try 外拿到会话 id。
         var memoryConversationId: String? = null
+        val runSpan = startTraceSpan(
+            name = TraceSpanName.RUN_EXECUTE,
+            feature = TraceFeature.CHAT,
+            traceId = request.runId,
+            attributes = mapOf("operation" to request.operation),
+        )
         val result = try {
             val contextWindow = request.config.knownContextWindow
             checkpointRecorder = AgentRunCheckpointRecorder.create(appContext, request)
@@ -546,6 +555,7 @@ internal class AgentRuntimeRunExecutor(
             runCatching { toolExecutor?.close() }
             runCatching { guiRun?.close() }
             runCatching { browserBinding?.close() }
+            runSpan.finish()
         }
 
         if (cancelled && session.isTerminal) {

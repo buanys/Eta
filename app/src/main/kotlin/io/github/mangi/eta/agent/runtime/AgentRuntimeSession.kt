@@ -3,6 +3,9 @@ package io.github.mangi.eta.agent.runtime
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import io.github.mangi.eta.agent.runtime.archive.replayProjection
@@ -163,6 +166,11 @@ internal class AgentRuntimeSession(
             require(result.runId == runId) { "Result runId does not match the active session" }
             state = State.COMMITTING
         }
+        startTraceSpan(
+            name = TraceSpanName.RUN_COMMIT,
+            feature = TraceFeature.CHAT,
+            traceId = runId,
+        ).finish()
         val commitFailure = runCatching(beforePublish).exceptionOrNull()
         lock.withLock {
             state = State.TERMINAL

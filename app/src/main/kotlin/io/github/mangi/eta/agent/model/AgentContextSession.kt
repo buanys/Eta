@@ -25,7 +25,7 @@ internal class AgentContextSession(
     private val messageProjector: ((JSONArray) -> JSONArray)? = null,
     private val enableCacheReuse: Boolean = false,
 ) {
-    private val contextWindow = config.knownContextWindow
+    private val contextWindow: Int = resolveWindow(config.knownContextWindow)
     private var inputTokens: Int? = null
     private var compacted = false
     private var consumedSupplementCount = 0
@@ -66,6 +66,22 @@ internal class AgentContextSession(
         )
     }
 
+    /**
+     * 微压缩：本地替换已消费的大型工具结果，不发请求。
+     *
+     * 必须在 [compact] 之前调用——先做便宜的本地清理，再决定是否付摘要的代价。
+     * 不做快照：微压缩不改变持久语义，checkpoint 保留原文更安全。
+     */
+    fun prune(): AgentMicroCompactor.Result {
+        val outcome = AgentMicroCompactor.prune(messages, systemCount, inputTokens, contextWindow)
+        if (outcome.changed) {
+            // 微压缩改变了实际发送的内容：把抖动值扣到回收后的水平，
+            // 否则紧随其后的 compact() 会拿压缩前的旧值提前触发完整压缩。
+            inputTokens = inputTokens?.let { (it - outcome.reclaimedTokens).coerceAtLeast(0) }
+        }
+        return outcome
+    }
+
     fun compact(force: Boolean = false, final: Boolean = false) {
         val before = inputTokens
         if (SignedToolContext.hasPendingResponse(messages)) {
@@ -74,7 +90,7 @@ internal class AgentContextSession(
             }
             return
         }
-        if (!force && (!config.autoCompactionEnabled || contextWindow == null || before == null ||
+        if (!force && (!config.autoCompactionEnabled || before == null ||
                 before < contextWindow * TRIGGER_RATIO)
         ) {
             try {
@@ -146,5 +162,13 @@ internal class AgentContextSession(
 
     private companion object {
         const val TRIGGER_RATIO = 0.85
+        const val FALLBACK_CONTEXT_WINDOW = 128_000
+        const val MIN_CONTEXT_WINDOW = 8_000
+
+        /** 窗口缺失或明显失真时按下限兜底：配置错误不允许等于"永不压缩"。 */
+        fun resolveWindow(configured: Int?): Int = when {
+            configured == null || configured < MIN_CONTEXT_WINDOW -> FALLBACK_CONTEXT_WINDOW
+            else -> configured
+        }
     }
 }

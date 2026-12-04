@@ -13,7 +13,12 @@ import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
+import io.github.mangi.eta.core.trace.TraceSinks
+import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
+import io.github.mangi.eta.data.repository.UsageStatsRepository
+import io.github.mangi.eta.data.trace.RoomTraceSink
+import io.github.mangi.eta.data.trace.TraceRepository
 import io.github.mangi.eta.ui.app.PredictiveBackController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +64,11 @@ internal class AppContainer(
         mcpServerRepository.init(appContext)
         scheduledTaskRepository.init(appContext)
 
+        TraceSinks.current = RoomTraceSink(EtaDatabase.get(appContext), applicationScope)
+        applicationScope.launch {
+            runCatching { TraceRepository(EtaDatabase.get(appContext)).settleStale() }
+        }
+
         scheduleBackgroundWarmup()
     }
 
@@ -86,6 +96,9 @@ internal class AppContainer(
                 if (error is CancellationException) throw error
                 AndroidAgentLogger.warn("Eta speech cleanup unavailable: type=${error.javaClass.simpleName}")
             }
+        }
+        applicationScope.launch {
+            runCatching { UsageStatsRepository(appContext).prune() }
         }
         applicationScope.launch {
             linuxEnvironmentSettingsRepository.initialize(appContext)

@@ -152,7 +152,9 @@
   <plurals name="stats_subagent_count">
     <item quantity="other">子智能体（%d 次）</item>
   </plurals>
-  <string name="stats_non_incremental_miss">非增量未命中</string>
+  <string name="stats_non_incremental_miss">过期重算</string>
+  <string name="stats_new_content">新增内容</string>
+  <string name="stats_compaction_rebuild">压缩重建</string>
   <string name="stats_output">输出</string>
   <string name="stats_output_reasoning_suffix">（其中推理 %1$s tok）</string>
   <string name="stats_duration_seconds">%1$s秒</string>

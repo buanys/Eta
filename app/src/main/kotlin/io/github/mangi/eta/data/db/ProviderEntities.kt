@@ -100,6 +100,11 @@ internal data class ProviderModelEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long,
 )
 
+internal data class ModelIdentityRow(
+    val providerId: String,
+    val displayName: String,
+)
+
 internal data class ProviderWithModels(
     @Embedded val provider: ProviderEntity,
     @Relation(

@@ -162,7 +162,9 @@
     <item quantity="one">Subagent (%d run)</item>
     <item quantity="other">Subagent (%d runs)</item>
   </plurals>
-  <string name="stats_non_incremental_miss">Non-incremental miss</string>
+  <string name="stats_non_incremental_miss">Expired recompute</string>
+  <string name="stats_new_content">New content</string>
+  <string name="stats_compaction_rebuild">Compaction rebuild</string>
   <string name="stats_output">Output</string>
   <string name="stats_output_reasoning_suffix">" (incl. %1$s reasoning tok)"</string>
   <string name="stats_duration_seconds">%1$ss</string>

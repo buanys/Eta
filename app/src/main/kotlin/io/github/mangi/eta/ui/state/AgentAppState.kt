@@ -1,6 +1,9 @@
 package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -1809,6 +1812,15 @@ internal class AgentAppState(
         val fileReferences = pendingFileReferences.map { it.reference }
         val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences)
         val runId = "run-${UUID.randomUUID()}"
+        startTraceSpan(
+            name = TraceSpanName.UI_SEND,
+            feature = TraceFeature.CHAT,
+            traceId = runId,
+            attributes = mapOf(
+                "chars" to prompt.length.toString(),
+                "images" to pendingImages.size.toString(),
+            ),
+        ).finish()
         val userMessage = UserMessageUi(
             id = editBoundary?.userMessage?.id ?: "user-$runId",
             content = runtimePrompt,
@@ -2356,6 +2368,59 @@ internal class AgentAppState(
 
     private fun enqueueRunEvent(runId: String, event: AgentEvent) {
         runStore.enqueue(runId, event)
+        recordTraceEvent(runId, event)
+    }
+
+    /** 只挑对"这条路走到哪了"有意义的节点，不把每个流式块都写成轨迹。 */
+    private fun recordTraceEvent(runId: String, event: AgentEvent) {
+        val name = when (event) {
+            is AgentEvent.RunStarted -> TraceSpanName.RUN_STARTED
+            is AgentEvent.RoundStarted -> TraceSpanName.ROUND_STARTED
+            is AgentEvent.ContextCompaction -> TraceSpanName.CONTEXT_COMPACTION
+            is AgentEvent.ModelRetryScheduled -> TraceSpanName.MODEL_RETRY
+            is AgentEvent.UsageReceived -> TraceSpanName.USAGE_RECEIVED
+            is AgentEvent.RunFinished -> TraceSpanName.RUN_FINISHED
+            is AgentEvent.RunFailed -> TraceSpanName.RUN_FAILED
+            else -> return
+        }
+        val attributes = when (event) {
+            is AgentEvent.RunStarted -> mapOf("tools" to event.toolCount.toString())
+            is AgentEvent.RoundStarted -> mapOf(
+                "round" to event.round.toString(),
+                "messages" to event.messageCount.toString(),
+            )
+            is AgentEvent.ContextCompaction -> buildMap {
+                put("phase", event.phase)
+                event.tokensBefore?.let { put("before", it.toString()) }
+                event.tokensAfter?.let { put("after", it.toString()) }
+            }
+            is AgentEvent.RunFinished -> mapOf(
+                "round" to event.round.toString(),
+                "chars" to event.contentChars.toString(),
+            )
+            is AgentEvent.RunFailed -> mapOf("reasonChars" to event.reason.length.toString())
+            is AgentEvent.ModelRetryScheduled -> buildMap {
+                put("round", event.round.toString())
+                put("attempt", event.attempt.toString())
+                put("max", event.maxAttempts.toString())
+                put("delayMs", event.delayMs.toString())
+                put("code", event.reasonCode)
+            }
+            is AgentEvent.UsageReceived -> buildMap {
+                put("round", event.round.toString())
+                event.usage.inputTokens?.let { put("in", it.toString()) }
+                event.usage.cachedTokens?.let { put("cached", it.toString()) }
+                event.usage.outputTokens?.let { put("out", it.toString()) }
+                event.usage.cacheWriteTokens?.let { put("write", it.toString()) }
+            }
+            else -> emptyMap()
+        }
+        startTraceSpan(
+            name = name,
+            feature = TraceFeature.CHAT,
+            traceId = runId,
+            attributes = attributes,
+        ).finish()
     }
 
     private fun flushPendingRunDelta(runId: String) {

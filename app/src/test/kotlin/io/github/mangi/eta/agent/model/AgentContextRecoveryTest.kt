@@ -28,7 +28,8 @@ class AgentContextRecoveryTest {
     )
 
     @Test
-    fun unknownWindowStillRunsButNeverAutoCompacts() {
+    fun unknownWindowFallsBackTo128kAndStillCompacts() {
+        // 窗口缺失不允许等于"永不压缩"：按 128K 兜底，10M 输入必然越过阈值。
         for (window in listOf(null, 0, -1)) {
             var summaries = 0
             val result = AgentModelClient.complete(config.copy(contextWindow = window), "继续",
@@ -43,7 +44,7 @@ class AgentContextRecoveryTest {
                     }
                 })
             assertEquals("完成", result.content)
-            assertEquals(0, summaries)
+            assertEquals("window=$window 应按 128K 兜底并触发压缩", 1, summaries)
         }
     }
 

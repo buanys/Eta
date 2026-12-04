@@ -273,10 +273,6 @@ internal fun ContextUsageStatsPopoverPopup(
                     if (cacheHit != null) {
                         StatsDetailRow(label = stringResource(R.string.stats_cache_hit), value = "$cacheHit%")
                     }
-                    StatsDetailRow(
-                        label = stringResource(R.string.stats_cache_miss),
-                        value = "${formatExactTokenCount(stats.uncachedInputTokens)} tok",
-                    )
                     if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0) {
                         StatsDetailRow(
                             label = stringResource(R.string.stats_cache_write),
@@ -287,6 +283,26 @@ internal fun ContextUsageStatsPopoverPopup(
                         StatsDetailRow(
                             label = stringResource(R.string.stats_cache_read),
                             value = "${formatExactTokenCount(stats.cachedTokens)} tok",
+                        )
+                    }
+                    // 未命中拆成三笔：正常新增内容、过期重算、压缩后重建。
+                    // 合并成一行的后果是一次 TTL 过期会被读成缓存坏了，两者量级和含义都不同。
+                    if (stats.newContentTokens > 0) {
+                        StatsDetailRow(
+                            label = stringResource(R.string.stats_new_content),
+                            value = "${formatExactTokenCount(stats.newContentTokens)} tok",
+                        )
+                    }
+                    if (stats.ttlOrPrefixMissTokens > 0) {
+                        StatsDetailRow(
+                            label = stringResource(R.string.stats_non_incremental_miss),
+                            value = "${formatExactTokenCount(stats.ttlOrPrefixMissTokens)} tok",
+                        )
+                    }
+                    if (stats.compactionRepayTokens > 0) {
+                        StatsDetailRow(
+                            label = stringResource(R.string.stats_compaction_rebuild),
+                            value = "${formatExactTokenCount(stats.compactionRepayTokens)} tok",
                         )
                     }
                     StatsOutputRow(
@@ -354,12 +370,6 @@ internal fun ContextUsageStatsPopoverPopup(
                         subHitLabel?.let { append(" · "); append(it) }
                     }
                     StatsDetailRow(label = subLabel, value = subValue)
-                }
-                if (stats.ttlOrPrefixMissTokens > 5_000) {
-                    StatsDetailRow(
-                        label = stringResource(R.string.stats_non_incremental_miss),
-                        value = "${formatExactTokenCount(stats.ttlOrPrefixMissTokens)} tok",
-                    )
                 }
             }
         }

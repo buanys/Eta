@@ -112,6 +112,12 @@ sealed interface AppRoute : NavKey {
     data object ModelProviders : AppRoute
 
     @Serializable
+    data object UsageStats : AppRoute
+
+    @Serializable
+    data object Trace : AppRoute
+
+    @Serializable
     data object CommunityCatalog : AppRoute
 
     @Serializable

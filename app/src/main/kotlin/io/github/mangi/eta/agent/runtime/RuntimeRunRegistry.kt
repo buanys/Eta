@@ -2,6 +2,9 @@ package io.github.mangi.eta.agent.runtime
 
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CountDownLatch
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
@@ -152,7 +155,14 @@ internal class RuntimeRunRegistry(private val capacity: Int = MAX_ACTIVE_RUNS) {
         check(run.runId == request.runId && run.conversationId == conversationId)
         run.predecessors = previous
         runs[run.runId] = run
-        Admission.Accepted(run, previous)
+        val admission = Admission.Accepted(run, previous)
+        startTraceSpan(
+            name = TraceSpanName.RUNTIME_ADMIT,
+            feature = TraceFeature.CHAT,
+            traceId = request.runId,
+            attributes = mapOf("active" to runs.size.toString()),
+        ).finish()
+        admission
     }
 
     fun get(runId: String): Run? = synchronized(lock) { runs[runId] }

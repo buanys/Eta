@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import android.os.Messenger
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AgentLogger
@@ -59,6 +62,12 @@ internal class AgentRuntimeClient(
         request: AgentRuntimeWire.RunRequest,
         onEvent: (AgentEvent) -> Unit
     ): AgentRuntimeWire.RunResult {
+        startTraceSpan(
+            name = TraceSpanName.IPC_REQUEST,
+            feature = TraceFeature.CHAT,
+            traceId = request.runId,
+            attributes = mapOf("operation" to request.operation),
+        ).finish()
         val resultLatch = CountDownLatch(1)
         val resultRef = AgentResultMailbox()
         val preparedImagesRef = AtomicReference<AgentRuntimeImageTransfer.PreparedImages?>()

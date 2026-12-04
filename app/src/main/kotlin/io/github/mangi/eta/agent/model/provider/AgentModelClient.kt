@@ -8,6 +8,9 @@ import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.trace.TraceFeature
+import io.github.mangi.eta.core.trace.TraceSpanName
+import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
@@ -127,22 +130,45 @@ internal object AgentModelClient {
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
+        traceId: String = "",
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
+        val modelTraceId = traceId.ifBlank { operationId }
+        val modelSpan = startTraceSpan(
+            name = TraceSpanName.MODEL_REQUEST,
+            feature = TraceFeature.CHAT,
+            traceId = modelTraceId,
+            attributes = mapOf("model" to config.model),
+        )
         config.validate()
         val initialCapabilities = capabilitiesProvider()
-        val messages = AgentPromptBuilder.buildInitialMessages(
-            config,
-            prompt,
-            images,
-            history,
-            skillContext,
-            memoryContext,
-            rootAvailable = initialCapabilities.rootAvailable,
-            roleplayContext = roleplayContext,
-            executionContext = executionContext,
-            extraSystemContext = extraSystemContext,
+        // 组装上下文属于这次模型请求，必须挂在同一条 trace 上：
+        // 否则它自己生成 traceId，轨迹列表里就会多出一条只有"组装上下文"的孤立运行。
+        val contextSpan = startTraceSpan(
+            name = TraceSpanName.CONTEXT_BUILD,
+            feature = TraceFeature.CHAT,
+            traceId = modelTraceId,
+            parentSpanId = modelSpan.spanId,
         )
+        val messages = try {
+            AgentPromptBuilder.buildInitialMessages(
+                config,
+                prompt,
+                images,
+                history,
+                skillContext,
+                memoryContext,
+                rootAvailable = initialCapabilities.rootAvailable,
+                roleplayContext = roleplayContext,
+                executionContext = executionContext,
+                extraSystemContext = extraSystemContext,
+            ).also { built ->
+                contextSpan.finish(extra = mapOf("messages" to built.length().toString()))
+            }
+        } catch (failure: Throwable) {
+            contextSpan.fail(failure.javaClass.simpleName)
+            throw failure
+        }
         if (rewriteReply) {
             messages.put(messages.length() - 1, AgentConversationCodec.userTextMessage(
                 "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
@@ -234,6 +260,7 @@ internal object AgentModelClient {
             transcript = transcript,
             systemCount = systemCount,
             operationId = operationId,
+            traceId = traceId.ifBlank { operationId },
             onContextSnapshot = if (rewriteReply) ({ _ -> }) else onContextSnapshot,
             onTranscript = onTranscript,
             sessionId = sessionId,
@@ -266,6 +293,7 @@ internal object AgentModelClient {
         val result = try {
             if (compactOnly) loop.compactOnly() else loop.run()
         } catch (throwable: Throwable) {
+            modelSpan.fail(throwable.javaClass.simpleName)
             throw AgentModelExecutionException(
                 cause = throwable,
                 contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
@@ -277,6 +305,7 @@ internal object AgentModelClient {
                 )),
             )
         }
+        modelSpan.finish()
         return ModelResponse.Text(
             content = result.content,
             contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
