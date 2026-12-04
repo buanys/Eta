@@ -1493,4 +1493,19 @@
   <string name="trace_span_unknown">未知階段</string>
   <string name="trace_export">匯出為文字</string>
   <string name="trace_clear">清空全部軌跡</string>
+  <string name="memory_page_title">記憶</string>
+  <string name="memory_empty">還沒有記憶</string>
+  <string name="memory_detail_title">記憶詳情</string>
+  <string name="memory_confidence">置信度</string>
+  <string name="memory_source">來源</string>
+  <string name="memory_revision">版本</string>
+  <string name="memory_status">狀態</string>
+  <string name="memory_audit">變更記錄</string>
+  <string name="memory_delete">刪除</string>
+  <string name="memory_confirm_fact">確認為事實</string>
+  <string name="memory_evidence">證據</string>
+  <string name="memory_evidence_missing">證據已被刪除</string>
+  <string name="memory_scope_all">全部</string>
+  <string name="memory_scope_main">應用</string>
+  <string name="memory_scope_assistant">助理</string>
 </resources>

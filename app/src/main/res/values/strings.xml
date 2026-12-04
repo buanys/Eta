@@ -1615,4 +1615,19 @@
   <string name="trace_span_unknown">Unknown stage</string>
   <string name="trace_export">Export as text</string>
   <string name="trace_clear">Clear all traces</string>
+  <string name="memory_page_title">Memory</string>
+  <string name="memory_empty">No memories yet</string>
+  <string name="memory_detail_title">Memory detail</string>
+  <string name="memory_confidence">Confidence</string>
+  <string name="memory_source">Source</string>
+  <string name="memory_revision">Revision</string>
+  <string name="memory_status">Status</string>
+  <string name="memory_audit">History</string>
+  <string name="memory_delete">Delete</string>
+  <string name="memory_confirm_fact">Confirm as fact</string>
+  <string name="memory_evidence">Evidence</string>
+  <string name="memory_evidence_missing">Evidence deleted</string>
+  <string name="memory_scope_all">All</string>
+  <string name="memory_scope_main">App</string>
+  <string name="memory_scope_assistant">Assistant</string>
 </resources>

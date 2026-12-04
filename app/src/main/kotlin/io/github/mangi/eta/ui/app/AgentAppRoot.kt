@@ -88,7 +88,7 @@ import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
-import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
+import io.github.mangi.eta.ui.screens.memory.AgentMemoryEntriesScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
@@ -757,22 +757,7 @@ fun AgentAppRoot(
                         )
                     }
                     entry<AppRoute.Memory>(swipeDismiss = activeSwipeDismiss) {
-                        LaunchedEffect(Unit) {
-                            memory.refreshMemory()
-                        }
-                        AgentMemoryScreen(
-                            state = memory.memoryState,
-                            onAction = { action ->
-                                when (action) {
-                                    AgentMemoryAction.NavigateBack -> popRoute()
-                                    is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
-                                    is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
-                                    AgentMemoryAction.Save -> memory.saveMemory()
-                                    AgentMemoryAction.Clear -> memory.clearMemory()
-                                    AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
-                                }
-                            },
-                        )
+                        AgentMemoryEntriesScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.LinuxEnvironment>(swipeDismiss = activeSwipeDismiss) {
                         LinuxEnvironmentScreen(

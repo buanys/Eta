@@ -1,0 +1,376 @@
+package io.github.mangi.eta.ui.screens.memory
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import io.github.mangi.eta.R
+import io.github.mangi.eta.data.db.MemoryAuditEntity
+import io.github.mangi.eta.data.model.MemoryEntry
+import io.github.mangi.eta.data.model.MemoryKind
+import io.github.mangi.eta.data.repository.MemoryRepository
+import io.github.mangi.eta.ui.components.ScaffoldPage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 记忆页：列表按创建时间倒序，点进详情看证据与变更记录。
+ *
+ * 数据直接读 `memory.db`（条目化），不再读写 Markdown。
+ * 旧的 Markdown 编辑器在迁移完成前仍然存在，但入口已换成这里。
+ */
+@Composable
+internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scopeFilter by remember { mutableStateOf(SCOPE_ALL) }
+    var entries by remember { mutableStateOf<List<Pair<String, MemoryEntry>>>(emptyList()) }
+    var selected by remember { mutableStateOf<Pair<String, MemoryEntry>?>(null) }
+    var audit by remember { mutableStateOf<List<MemoryAuditEntity>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    suspend fun reload() {
+        val loaded = SCOPE_ORDER.filter { scopeFilter == SCOPE_ALL || it == scopeFilter }
+            .flatMap { scopeName ->
+                withContext(Dispatchers.IO) {
+                    MemoryRepository.forScope(context, scopeName).entries(200)
+                }.map { scopeName to it }
+            }
+            .sortedByDescending { it.second.createdAt }
+        entries = loaded
+        loading = false
+    }
+
+    LaunchedEffect(scopeFilter) { reload() }
+
+    val detailBackState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = detailBackState,
+        isBackEnabled = selected != null,
+        onBackCompleted = { selected = null },
+    )
+
+    val current = selected
+    if (current != null) {
+        LaunchedEffect(current.second.id) {
+            audit = withContext(Dispatchers.IO) {
+                runCatching { MemoryRepository.forScope(context, current.first).audit(current.second.id) }
+                    .getOrNull().orEmpty()
+            }
+        }
+        ScaffoldPage(
+            title = stringResource(R.string.memory_detail_title),
+            onBack = { selected = null },
+        ) {
+            item(key = "memory_detail") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = current.second.content,
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                        DetailLine(stringResource(R.string.memory_source), kindLabel(current.second.kind))
+                        DetailLine("subject", current.second.subject)
+                        DetailLine(stringResource(R.string.memory_confidence), formatConfidence(current.second.confidence))
+                        DetailLine(stringResource(R.string.memory_revision), current.second.revision.toString())
+                        DetailLine(stringResource(R.string.memory_status), current.second.status)
+                        if (current.second.validTo != null) {
+                            DetailLine("valid_to", formatTime(current.second.validTo))
+                        }
+                        DetailLine(
+                            stringResource(R.string.memory_evidence),
+                            current.second.evidenceId
+                                ?: stringResource(R.string.memory_evidence_missing),
+                        )
+                    }
+                }
+            }
+            item(key = "memory_audit_title") {
+                SmallTitle(stringResource(R.string.memory_audit))
+            }
+            item(key = "memory_audit_list") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Column {
+                        if (audit.isEmpty()) {
+                            Text(
+                                text = "—",
+                                style = MiuixTheme.textStyles.body2,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                        audit.forEachIndexed { index, row ->
+                            if (index > 0) Box(Modifier.height(0.5.dp).fillMaxWidth().background(MiuixTheme.colorScheme.dividerLine))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("${row.action} · ${row.actor}", style = MiuixTheme.textStyles.body2)
+                                Text(formatTime(row.at), style = MiuixTheme.textStyles.footnote2)
+                            }
+                        }
+                    }
+                }
+            }
+            if (current.second.kind == MemoryKind.INFERENCE) {
+                item(key = "memory_confirm") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(top = 12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            MemoryRepository.forScope(context, current.first)
+                                                .confirm(current.second.id)
+                                        }
+                                        selected = null
+                                        reload()
+                                    }
+                                }
+                                .padding(16.dp),
+                        ) {
+                            Text(stringResource(R.string.memory_confirm_fact), style = MiuixTheme.textStyles.body2)
+                        }
+                    }
+                }
+            }
+            item(key = "memory_delete") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        MemoryRepository.forScope(context, current.first)
+                                            .forget(current.second.id, "用户手动删除")
+                                    }
+                                    selected = null
+                                    reload()
+                                }
+                            }
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.memory_delete),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    ScaffoldPage(title = stringResource(R.string.memory_page_title), onBack = onBack) {
+        item(key = "memory_scopes") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(8.dp)) {
+                    listOf(SCOPE_ALL, SCOPE_MAIN, SCOPE_ASSISTANT).forEach { option ->
+                        val active = scopeFilter == option
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(
+                                    if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    else MiuixTheme.colorScheme.surface,
+                                    CircleShape,
+                                )
+                                .clickable { scopeFilter = option }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(scopeLabel(option)),
+                                style = MiuixTheme.textStyles.body2,
+                                color = if (active) MiuixTheme.colorScheme.primary
+                                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (loading) {
+            item(key = "memory_loading") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Text("…", modifier = Modifier.padding(16.dp))
+                }
+            }
+        } else if (entries.isEmpty()) {
+            item(key = "memory_empty") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.memory_empty),
+                        style = MiuixTheme.textStyles.body2,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        } else {
+            item(key = "memory_list") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Column {
+                        entries.forEachIndexed { index, (scopeName, entry) ->
+                            if (index > 0) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp)
+                                        .height(0.5.dp)
+                                        .background(MiuixTheme.colorScheme.dividerLine),
+                                )
+                            }
+                            MemoryRow(scopeName, entry) { selected = scopeName to entry }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemoryRow(scopeName: String, entry: MemoryEntry, onClick: () -> Unit) {
+    val scheme = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(kindColor(entry.kind, scheme.primary, scheme.error), CircleShape))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = entry.content,
+                style = MiuixTheme.textStyles.body2,
+                color = if (entry.status == MemoryEntry.STATUS_ACTIVE) scheme.onSurface
+                else scheme.onSurfaceVariantSummary,
+            )
+            Text(
+                text = "${kindLabel(entry.kind)} · ${formatConfidence(entry.confidence)} · ${formatTime(entry.createdAt)}",
+                style = MiuixTheme.textStyles.footnote2,
+                color = scheme.onSurfaceVariantSummary,
+            )
+        }
+        Text(
+            text = scopeShort(scopeName),
+            style = MiuixTheme.textStyles.footnote2,
+            color = scheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        Text(value, style = MiuixTheme.textStyles.body2)
+    }
+}
+
+private const val SCOPE_ALL = "all"
+private const val SCOPE_MAIN = "main"
+private const val SCOPE_ASSISTANT = "assistant"
+private val SCOPE_ORDER = listOf(SCOPE_MAIN, SCOPE_ASSISTANT)
+
+private fun scopeLabel(scope: String): Int = when (scope) {
+    SCOPE_MAIN -> R.string.memory_scope_main
+    SCOPE_ASSISTANT -> R.string.memory_scope_assistant
+    else -> R.string.memory_scope_all
+}
+
+private fun scopeShort(scope: String): String = if (scope == SCOPE_ASSISTANT) "助手" else "应用"
+
+private fun kindLabel(kind: MemoryKind): String = when (kind) {
+    MemoryKind.FACT -> "事实"
+    MemoryKind.PREFERENCE -> "偏好"
+    MemoryKind.CONSTRAINT -> "约束"
+    MemoryKind.AUTHORIZATION -> "授权"
+    MemoryKind.TABOO -> "禁忌"
+    MemoryKind.INFERENCE -> "推断"
+}
+
+private fun kindColor(kind: MemoryKind, normal: androidx.compose.ui.graphics.Color, warn: androidx.compose.ui.graphics.Color) =
+    when (kind) {
+        MemoryKind.TABOO -> warn
+        MemoryKind.INFERENCE -> warn.copy(alpha = 0.55f)
+        else -> normal
+    }
+
+private fun formatConfidence(value: Double): String =
+    String.format(Locale.US, "%.2f", value)
+
+private fun formatTime(value: Long?): String =
+    value?.let { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(it)) } ?: "—"
