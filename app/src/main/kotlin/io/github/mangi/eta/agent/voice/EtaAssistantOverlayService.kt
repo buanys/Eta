@@ -184,11 +184,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        // 历史和面板内容在服务创建时就恢复，不能等到用户发第一条消息——
-        // 唤起后还没说话时，面板也应该是上一次的样子。
+        // 模型侧历史在服务创建时恢复，保证第一句话就有上下文；
+        // 面板历史不在这里铺——唤醒是聆听态，等提交那一刻再展开。
         scope.launch {
             restoreConversationHistory()
-            restoreUiMessages()
         }
         scope.launch(Dispatchers.Main.immediate) {
             SpeechSettingsRepository.settingsFlow().collect { settings ->
@@ -626,7 +625,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
      * 只取最近 [uiHistoryLimit] 条，长会话不会一次铺满。
      */
     private suspend fun restoreUiMessages() {
-        if (uiState.messages.isNotEmpty()) return
         val conversationId = AgentConversationIdentity.archiveConversationId(
             AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
             conversationKey,
@@ -641,9 +639,13 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             if (row.content.isBlank()) return@mapNotNull null
             row.toAgentChatMessageUi()
         }
-        if (restored.isNotEmpty()) {
-            uiState = uiState.copy(messages = restored)
-        }
+        if (restored.isEmpty()) return
+        // 提交时本轮的用户消息已经先一步进了列表，这里把历史插到它前面，
+        // 而不是整块替换——替换会把刚发出去的那句话吞掉。
+        val current = uiState.messages
+        val currentIds = current.mapNotNullTo(mutableSetOf()) { it.id }
+        val merged = restored.filterNot { it.id in currentIds } + current
+        uiState = uiState.copy(messages = merged)
     }
 
     private fun submitPrompt(prompt: String) = submitPromptInternal(prompt, fromSpeech = false)
