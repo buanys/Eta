@@ -15,6 +15,7 @@ import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.core.trace.TraceSinks
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.agent.memory.MemoryMigration
 import io.github.mangi.eta.data.db.MemoryDatabase
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.data.repository.UsageStatsRepository
@@ -63,6 +64,10 @@ internal class AppContainer(
         agentMemoryRepository.init(appContext)
         // 记忆独立成库：启动时打开一次，确保 memory.db 与 FTS5 就位。
         MemoryDatabase.warmUp(appContext)
+        // Markdown 记忆一次性导入条目库；放后台线程，不阻塞启动。
+        CoroutineScope(Dispatchers.IO).launch {
+            MemoryMigration.migrateIfNeeded(appContext)
+        }
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)
         scheduledTaskRepository.init(appContext)
