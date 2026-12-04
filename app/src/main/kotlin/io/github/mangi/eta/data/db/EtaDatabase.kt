@@ -265,6 +265,23 @@ internal abstract class EtaDatabase : RoomDatabase() {
         }
 
         internal val MIGRATION_32_33 = Migration(32, 33) { database ->
+            // 合并上游后版本号重排：sources_json 属于新的 v31，已经停在旧 v32
+            // （usage_events 在 v31、trace 在 v32）的库不会补到这一列，这里补偿一次。
+            val hasSourcesColumn = database.query("PRAGMA table_info(conversation_messages)").use { cursor ->
+                var found = false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(1) == "sources_json") {
+                        found = true
+                        break
+                    }
+                }
+                found
+            }
+            if (!hasSourcesColumn) {
+                database.execSQL(
+                    "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS trace_spans (" +
                     "span_id TEXT NOT NULL PRIMARY KEY, " +
