@@ -20,6 +20,7 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.agent.memory.ConversationMemoryPins
+import io.github.mangi.eta.agent.memory.MemoryInjectionBuilder
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
@@ -46,8 +47,10 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.AgentMemorySnapshot
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
+import io.github.mangi.eta.data.repository.MemoryRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -174,12 +177,16 @@ internal class AgentRuntimeRunExecutor(
             // 助理用自己的记忆文件，且不受 App 侧记忆开关影响：
             // 它记的是「这个人怎么用手机」，和 App 里做事的记忆是两回事。
             val runProfile = AgentRunProfile.resolve(request.handoff?.source)
+            // 优先读条目化的 memory.db；为空时回落到 Markdown 快照。
+            // 迁移（M6）还没做，回落保证切换过程中不会突然失忆。
             val memoryContext = when {
                 runProfile === AgentRunProfile.ASSISTANT -> runCatching {
-                    ConversationMemoryPins.contextFor(
+                    injectedOrMarkdown(
+                        appContext = appContext,
                         conversationId = conversationId,
-                        snapshot = AssistantMemoryRepository.snapshot(appContext),
+                        scope = runProfile.memoryScope,
                         contextWindow = request.config.contextWindow,
+                        markdown = { AssistantMemoryRepository.snapshot(appContext) },
                     )
                 }.getOrElse { throwable ->
                     AndroidAgentLogger.warnThrottled("assistant_memory_context_failed") {
@@ -188,10 +195,12 @@ internal class AgentRuntimeRunExecutor(
                     AgentMemoryContextBuilder.empty(request.config.contextWindow)
                 }
                 memoryEnabled -> runCatching {
-                    ConversationMemoryPins.contextFor(
+                    injectedOrMarkdown(
+                        appContext = appContext,
                         conversationId = conversationId,
-                        snapshot = AgentMemoryRepository.snapshot(),
+                        scope = AgentRunProfile.CHAT.memoryScope,
                         contextWindow = request.config.contextWindow,
+                        markdown = { AgentMemoryRepository.snapshot() },
                     )
                 }.getOrElse { throwable ->
                     AndroidAgentLogger.warnThrottled("agent_memory_context_failed") {
@@ -687,4 +696,25 @@ internal class AgentRuntimeRunExecutor(
             }
         }
     }
+}
+
+/**
+ * 记忆注入的单一入口：条目库优先，迁移完成前回落到 Markdown 快照。
+ *
+ * 回落顺序不能反——条目库已有内容时说明迁移跑过，此时再看 Markdown
+ * 会把两份数据混着注入，模型看到互相矛盾的记忆。
+ */
+private fun injectedOrMarkdown(
+    appContext: Context,
+    conversationId: String?,
+    scope: String,
+    contextWindow: Int?,
+    markdown: () -> AgentMemorySnapshot,
+): AgentMemoryContext = runBlocking {
+    val injected = MemoryInjectionBuilder.build(
+        MemoryRepository.forScope(appContext, scope),
+        contextWindow,
+    )
+    if (injected.coreContent.isNotBlank()) return@runBlocking injected
+    ConversationMemoryPins.contextFor(conversationId, markdown(), contextWindow)
 }
