@@ -74,6 +74,8 @@ internal class AgentLocalTools(
     private val browserRunId: String = "",
     /** 记忆作用域：main 走现实记忆，assistant 走助理独立记忆。 */
     private val memoryScope: String = AgentRunProfile.CHAT.memoryScope,
+    /** 本次运行的用户消息 id，写记忆时作为 evidence_id——没有证据的记忆不可追溯。 */
+    private val evidenceMessageId: String? = null,
     private val browserToolsEnabled: () -> Boolean = {
         Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS)
     },
@@ -462,7 +464,7 @@ internal class AgentLocalTools(
                             content = args.optString("content").trim(),
                             confidence = confidence,
                             source = source,
-                            evidenceId = null,
+                            evidenceId = evidenceMessageId,
                         ),
                     )
                     when (result) {

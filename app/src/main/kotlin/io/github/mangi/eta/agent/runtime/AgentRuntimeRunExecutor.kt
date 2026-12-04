@@ -242,6 +242,7 @@ internal class AgentRuntimeRunExecutor(
             val executor = AgentLocalTools(
                 context = appContext,
                 memoryScope = runProfile.memoryScope,
+                evidenceMessageId = "user-${request.runId}",
                 logger = AndroidAgentLogger,
                 browserRunId = request.runId,
                 browserSession = BrowserSessionRegistry.get(browserKey),
