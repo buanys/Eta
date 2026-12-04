@@ -2,6 +2,8 @@ package io.github.mangi.eta.ui.screens.memory
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
@@ -32,6 +35,8 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.db.MemoryAuditEntity
 import io.github.mangi.eta.data.model.MemoryEntry
 import io.github.mangi.eta.data.model.MemoryKind
+import io.github.mangi.eta.data.model.MemorySource
+import io.github.mangi.eta.data.model.MemoryUpdateResult
 import io.github.mangi.eta.data.repository.MemoryRepository
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +89,10 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
 
     val current = selected
     if (current != null) {
+        var draft by remember(current.second.id, current.second.revision) {
+            mutableStateOf(current.second.content)
+        }
+        var notice by remember(current.second.id) { mutableStateOf<String?>(null) }
         LaunchedEffect(current.second.id) {
             audit = withContext(Dispatchers.IO) {
                 runCatching { MemoryRepository.forScope(context, current.first).audit(current.second.id) }
@@ -101,10 +110,29 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                         .padding(horizontal = 12.dp),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = current.second.content,
-                            style = MiuixTheme.textStyles.body2,
+                        // 内联编辑，不弹窗：改完直接保存，冲突时刷新为最新内容。
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it.take(200) },
+                            textStyle = MiuixTheme.textStyles.body2.copy(
+                                color = MiuixTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .padding(10.dp),
                         )
+                        notice?.let {
+                            Text(
+                                text = it,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.error,
+                            )
+                        }
                         DetailLine(stringResource(R.string.memory_source), kindLabel(current.second.kind))
                         DetailLine("subject", current.second.subject)
                         DetailLine(stringResource(R.string.memory_confidence), formatConfidence(current.second.confidence))
@@ -150,6 +178,50 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                                 Text(formatTime(row.at), style = MiuixTheme.textStyles.footnote2)
                             }
                         }
+                    }
+                }
+            }
+            item(key = "memory_save") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        MemoryRepository.forScope(context, current.first).update(
+                                            id = current.second.id,
+                                            expectedRevision = current.second.revision,
+                                            content = draft.trim().take(200),
+                                            actor = MemorySource.USER,
+                                        )
+                                    }
+                                    when (result) {
+                                        is MemoryUpdateResult.Ok -> {
+                                            selected = current.first to result.entry
+                                            reload()
+                                        }
+                                        is MemoryUpdateResult.Conflict -> {
+                                            // 用户优先：不重试覆盖，直接展示最新内容。
+                                            notice = context.getString(R.string.memory_conflict)
+                                            selected = current.first to result.current
+                                        }
+                                        is MemoryUpdateResult.Missing -> {
+                                            notice = context.getString(R.string.memory_missing)
+                                            selected = null
+                                            reload()
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(16.dp),
+                    ) {
+                        Text(stringResource(R.string.memory_save), style = MiuixTheme.textStyles.body2)
                     }
                 }
             }

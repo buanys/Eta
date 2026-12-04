@@ -96,6 +96,13 @@ app/src/main/kotlin/io/github/mangi/eta/
 
 `EtaDatabase.get(context)` 是单例入口，数据库文件 `eta.db`。
 
+**记忆是独立的库**：`MemoryDatabase.get(context)` → `memory.db`，用
+`androidx.sqlite:sqlite-bundled`（自带 SQLite）。原因：系统 SQLite 不一定编了
+fts5，而给 Room 设 `BundledSQLiteDriver` 会要求重写主库全部历史迁移。
+记忆表：`memory_entries`（条目化，带 kind / confidence / source / valid_to /
+revision）、`memory_audit`（只记事件不记内容）、`memory_fts`（FTS5 trigram + 三触发器）。
+读注入在 `MemoryInjectionBuilder`，写通过 `MemoryRepository.forScope(scope)`。
+
 ---
 
 ## 五、命名约定

@@ -58,7 +58,7 @@ import io.github.mangi.eta.ui.screens.characters.CharacterMemoryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterPersonaScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
-import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
+import io.github.mangi.eta.ui.screens.memory.AgentMemoryEntriesScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
@@ -266,7 +266,7 @@ class AppThemeAndScreensTest {
                                 onExport = { error("unused") },
                                 onImport = { error("unused") },
                             )
-                            12 -> AgentMemoryScreen(state = memoryState, onAction = {})
+                            12 -> AgentMemoryEntriesScreen(onBack = { backPressedCount++ })
                             13 -> SpeechSettingsScreen(onBack = { backPressedCount++ }, onNavigate = {})
                             14 -> SpeechRecognitionScreen(onBack = { backPressedCount++ }, onOpenOss = {})
                             15 -> SpeechSynthesisScreen(onBack = { backPressedCount++ })

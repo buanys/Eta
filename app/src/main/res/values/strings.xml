@@ -1630,4 +1630,6 @@
   <string name="memory_scope_all">All</string>
   <string name="memory_scope_main">App</string>
   <string name="memory_scope_assistant">Assistant</string>
+  <string name="memory_conflict">Changed elsewhere, refreshed to the latest</string>
+  <string name="memory_missing">This memory no longer exists</string>
 </resources>
