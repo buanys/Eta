@@ -166,4 +166,16 @@ class MemoryInjectionBuilderTest {
         val model = domain("2", MemoryKind.INFERENCE, MemorySource.MODEL, 0.4)
         assertTrue(MemoryInjectionBuilder.score(user, now) > MemoryInjectionBuilder.score(model, now))
     }
+
+    @Test
+    fun `taboo blocks related entries from being injected`() {
+        val dao = FakeMemoryDao()
+        dao.seed(entry("1", MemoryKind.TABOO, "topic:工作", "不要主动提工作"))
+        dao.seed(entry("2", MemoryKind.FACT, "user", "老大最近工作压力很大"))
+        dao.seed(entry("3", MemoryKind.FACT, "user", "老大住在合川"))
+
+        val text = build(dao).coreContent
+        assertFalse("老大最近工作压力很大" in text)
+        assertTrue(text.contains("老大住在合川"))
+    }
 }

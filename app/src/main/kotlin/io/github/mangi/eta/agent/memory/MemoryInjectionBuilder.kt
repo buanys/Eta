@@ -32,12 +32,16 @@ internal object MemoryInjectionBuilder {
         contextWindow: Int?,
         query: String? = null,
     ): MemoryInjection {
-        val all = runCatching { repository.active().filterNot { it.kind == MemoryKind.TABOO } }
-            .getOrNull()
-            .orEmpty()
-        if (all.isEmpty()) {
+        val active = runCatching { repository.active() }.getOrNull().orEmpty()
+        if (active.isEmpty()) {
             return MemoryInjection(AgentMemoryContextBuilder.empty(contextWindow), emptyList())
         }
+        // taboo 不只是「自己不被展示」，它要挡掉相关内容：
+        // 读取流程 ① 取禁忌构建过滤集合，④ 用它过滤召回结果。
+        val taboos = active.filter { it.kind == MemoryKind.TABOO }
+        val all = active
+            .filterNot { it.kind == MemoryKind.TABOO }
+            .filterNot { blockedByTaboo(it, taboos) }
 
         val budget = AgentMemoryContextBuilder.coreBudgetChars(contextWindow)
         val now = System.currentTimeMillis()
@@ -125,6 +129,16 @@ internal object MemoryInjectionBuilder {
         MemorySource.IMPORT -> 0.8
         MemorySource.MODEL -> 0.6
     }
+
+    /** 命中禁忌主题或禁忌内容的条目，读取时整体剔除。 */
+    private fun blockedByTaboo(entry: MemoryEntry, taboos: List<MemoryEntry>): Boolean =
+        taboos.any { taboo ->
+            val topic = taboo.subject.substringAfter(':', "").trim()
+            val hitTopic = topic.isNotBlank() &&
+                (entry.subject.contains(topic) || entry.content.contains(topic))
+            val hitContent = taboo.content.isNotBlank() && entry.content.contains(taboo.content)
+            hitTopic || hitContent
+        }
 
     /** subject 的冒号后半段出现在当前输入里，就算相关（app:微信 → 输入含「微信」）。 */
     private fun subjectMatches(entry: MemoryEntry, query: String): Boolean {
