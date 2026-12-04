@@ -46,6 +46,7 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.runBlocking
@@ -170,8 +171,23 @@ internal class AgentRuntimeRunExecutor(
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 }
             }
-            val memoryContext = if (memoryEnabled) {
-                runCatching {
+            // 助理用自己的记忆文件，且不受 App 侧记忆开关影响：
+            // 它记的是「这个人怎么用手机」，和 App 里做事的记忆是两回事。
+            val runProfile = AgentRunProfile.resolve(request.handoff?.source)
+            val memoryContext = when {
+                runProfile === AgentRunProfile.ASSISTANT -> runCatching {
+                    ConversationMemoryPins.contextFor(
+                        conversationId = conversationId,
+                        snapshot = AssistantMemoryRepository.snapshot(appContext),
+                        contextWindow = request.config.contextWindow,
+                    )
+                }.getOrElse { throwable ->
+                    AndroidAgentLogger.warnThrottled("assistant_memory_context_failed") {
+                        "Assistant memory context unavailable: type=${throwable.safeLogType()}"
+                    }
+                    AgentMemoryContextBuilder.empty(request.config.contextWindow)
+                }
+                memoryEnabled -> runCatching {
                     ConversationMemoryPins.contextFor(
                         conversationId = conversationId,
                         snapshot = AgentMemoryRepository.snapshot(),
@@ -183,8 +199,7 @@ internal class AgentRuntimeRunExecutor(
                     }
                     AgentMemoryContextBuilder.empty(request.config.contextWindow)
                 }
-            } else {
-                AgentMemoryContext.DISABLED
+                else -> AgentMemoryContext.DISABLED
             }
             if (request.config.terminalTools || request.config.deviceDirectTools) {
                 // 启动探测由 App 拥有；模型首轮等待其结果，并在历史曾授权但临时未就绪时自动复检。
@@ -215,6 +230,7 @@ internal class AgentRuntimeRunExecutor(
             }
             val executor = AgentLocalTools(
                 context = appContext,
+                memoryScope = runProfile.memoryScope,
                 logger = AndroidAgentLogger,
                 browserRunId = request.runId,
                 browserSession = BrowserSessionRegistry.get(browserKey),
@@ -456,7 +472,7 @@ internal class AgentRuntimeRunExecutor(
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
                 initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,
                 roleplayContext = roleplayContext,
-                runProfile = AgentRunProfile.resolve(request.handoff?.source),
+                runProfile = runProfile,
                 rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,
                 compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
                 onContextSnapshot = { snapshot ->

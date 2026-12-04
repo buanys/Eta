@@ -46,7 +46,9 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AgentLogger
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
+import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
@@ -61,6 +63,8 @@ internal class AgentLocalTools(
     private val context: Context,
     private val logger: AgentLogger,
     private val browserRunId: String = "",
+    /** 记忆作用域：main 走现实记忆，assistant 走助理独立记忆。 */
+    private val memoryScope: String = AgentRunProfile.CHAT.memoryScope,
     private val browserToolsEnabled: () -> Boolean = {
         Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS)
     },
@@ -414,11 +418,14 @@ internal class AgentLocalTools(
     }
 
     private fun memoryGet(args: JSONObject): String = try {
-        val result = AgentMemoryRepository.read(
-            query = args.optString("query").takeIf(String::isNotBlank),
-            startLine = args.optInt("start_line", 1),
-            maxChars = args.optInt("max_chars", 12_000),
-        )
+        val query = args.optString("query").takeIf(String::isNotBlank)
+        val startLine = args.optInt("start_line", 1)
+        val maxChars = args.optInt("max_chars", 12_000)
+        val result = if (memoryScope == AgentRunProfile.ASSISTANT.memoryScope) {
+            AssistantMemoryRepository.read(context, query, startLine, maxChars)
+        } else {
+            AgentMemoryRepository.read(query = query, startLine = startLine, maxChars = maxChars)
+        }
         JSONObject()
             .put("ok", true)
             .put("revision", result.snapshot.revision)
@@ -450,7 +457,12 @@ internal class AgentLocalTools(
             "clear" -> AgentMemoryMutation.Clear(revision)
             else -> error("不支持的记忆写入模式")
         }
-        when (val result = AgentMemoryRepository.mutate(mutation)) {
+        val writeResult = if (memoryScope == AgentRunProfile.ASSISTANT.memoryScope) {
+            AssistantMemoryRepository.mutate(context, mutation)
+        } else {
+            AgentMemoryRepository.mutate(mutation)
+        }
+        when (val result = writeResult) {
             is AgentMemoryWriteResult.Success -> JSONObject()
                 .put("ok", true)
                 .put("revision", result.snapshot.revision)
