@@ -15,6 +15,7 @@ import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.core.trace.TraceSinks
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.MemoryDatabase
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.data.repository.UsageStatsRepository
 import io.github.mangi.eta.data.trace.RoomTraceSink
@@ -60,6 +61,8 @@ internal class AppContainer(
         PredictiveBackController.apply(appContext.applicationInfo, predictiveBackEnabled)
 
         agentMemoryRepository.init(appContext)
+        // 记忆独立成库：启动时打开一次，确保 memory.db 与 FTS5 就位。
+        MemoryDatabase.warmUp(appContext)
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)
         scheduledTaskRepository.init(appContext)

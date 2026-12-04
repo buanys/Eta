@@ -1,0 +1,70 @@
+package io.github.mangi.eta.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * 一条带资格的记忆。
+ *
+ * 资格 = 谁说的（source）+ 多可信（confidence）+ 何时有效（valid_from/to）
+ * + 被谁推翻（superseded_by）。
+ */
+@Entity(
+    tableName = "memory_entries",
+    indices = [
+        Index(value = ["scope", "status"]),
+        Index(value = ["scope", "subject"]),
+        Index(value = ["valid_to"]),
+    ],
+)
+internal data class MemoryEntryEntity(
+    @PrimaryKey val id: String,
+    /** main | assistant | roleplay:<id> */
+    val scope: String,
+    /** fact | preference | constraint | authorization | taboo | inference */
+    val kind: String,
+    /** 受控词表：user / device / app:x / place:x / topic:x / person:x */
+    val subject: String,
+    val content: String,
+    @ColumnInfo(name = "payload_json") val payloadJson: String = "{}",
+    /** 0.0 – 1.0 */
+    val confidence: Double,
+    /** user | model | tool | import */
+    val source: String,
+    @ColumnInfo(name = "evidence_id") val evidenceId: String? = null,
+    /** active | superseded | archived | deleted */
+    val status: String,
+    @ColumnInfo(name = "valid_from") val validFrom: Long,
+    @ColumnInfo(name = "valid_to") val validTo: Long? = null,
+    @ColumnInfo(name = "superseded_by") val supersededBy: String? = null,
+    /** 乐观锁，每次更新 +1 */
+    val revision: Long = 0,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "last_hit_at") val lastHitAt: Long? = null,
+    @ColumnInfo(name = "hit_count") val hitCount: Long = 0,
+)
+
+/**
+ * 记忆的变更事件。
+ *
+ * 只记「谁在什么时候对哪条做了什么」，不记内容——
+ * 删内容时链上只剩事件，这是「可审计」与「可删除」不打架的唯一办法。
+ */
+@Entity(
+    tableName = "memory_audit",
+    indices = [Index(value = ["entry_id", "at"])],
+)
+internal data class MemoryAuditEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "entry_id") val entryId: String,
+    /** created | updated | superseded | deleted | confirmed */
+    val action: String,
+    /** user | model | system */
+    val actor: String,
+    val at: Long,
+    /** 只记原因，不记内容 */
+    val note: String? = null,
+)

@@ -31,7 +31,7 @@ import androidx.room.migration.Migration
         TraceSpanEntity::class,
         TraceGoldenPathEntity::class,
     ],
-version = 33,
+version = 35,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -84,6 +84,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_30_31,
                         MIGRATION_31_32,
                         MIGRATION_32_33,
+                        MIGRATION_33_34,
+                        MIGRATION_34_35,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -303,6 +305,18 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     "span_names_json TEXT NOT NULL, " +
                     "updated_at_ms INTEGER NOT NULL)"
             )
+        }
+
+        // v34：记忆条目化曾计划放在主库，后来改到独立的 memory.db
+        // （主库换 SQLite driver 会要求重写全部历史迁移，代价太大）。
+        // 这里保留版本步进，实际建表见 MemoryDatabase。
+        internal val MIGRATION_33_34 = Migration(33, 34) { _ -> }
+
+        // v35：清理 v34 可能残留的记忆表，记忆已迁到 memory.db。
+        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
+            database.execSQL("DROP TABLE IF EXISTS memory_fts")
+            database.execSQL("DROP TABLE IF EXISTS memory_audit")
+            database.execSQL("DROP TABLE IF EXISTS memory_entries")
         }
 
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
