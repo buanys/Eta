@@ -54,6 +54,10 @@ internal class MemoryRepository(
             .map { it.toModel() }
     }
 
+    /** 近段时间被用到过的条目，作为召回的一路。 */
+    suspend fun recentlyHit(since: Long, limit: Int = 20): List<MemoryEntry> =
+        dao.recentlyHit(scope, since, limit).map { it.toModel() }
+
     /** 该作用域内的禁忌。读取时先于其他条目过滤。 */
     suspend fun taboos(): List<MemoryEntry> =
         dao.entriesByStatus(scope, MemoryEntry.STATUS_ACTIVE)

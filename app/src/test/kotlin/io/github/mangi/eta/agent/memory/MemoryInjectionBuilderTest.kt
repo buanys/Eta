@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.memory
 
 import io.github.mangi.eta.data.db.MemoryEntryEntity
+import io.github.mangi.eta.data.model.MemoryEntry
 import io.github.mangi.eta.data.model.MemoryKind
 import io.github.mangi.eta.data.model.MemorySource
 import io.github.mangi.eta.data.repository.FakeMemoryDao
@@ -37,9 +38,16 @@ class MemoryInjectionBuilderTest {
         rows.forEach { upsert(it) }
     }
 
-    private fun build(dao: FakeMemoryDao, window: Int = 128_000): AgentMemoryContext = runBlocking {
-        MemoryInjectionBuilder.build(MemoryRepository(dao, "main"), window)
+    private fun buildInjection(
+        dao: FakeMemoryDao,
+        window: Int = 128_000,
+        query: String? = null,
+    ): MemoryInjection = runBlocking {
+        MemoryInjectionBuilder.build(MemoryRepository(dao, "main"), window, query)
     }
+
+    private fun build(dao: FakeMemoryDao, window: Int = 128_000): AgentMemoryContext =
+        buildInjection(dao, window).context
 
     @Test
     fun `entries are grouped by purpose`() {
@@ -50,7 +58,8 @@ class MemoryInjectionBuilderTest {
         dao.seed(entry("4", MemoryKind.PREFERENCE, "person:张三", "张三喜欢喝美式"))
         dao.seed(entry("5", MemoryKind.FACT, "topic:缓存", "缓存策略已经改成分层"))
 
-        val text = build(dao).coreContent
+        // 「当前相关」只在被提及时召回，所以这一条要带 query。
+        val text = buildInjection(dao, query = "缓存").context.coreContent
         assertTrue(text.indexOf("授权与约束") < text.indexOf("关于用户"))
         assertTrue(text.indexOf("关于用户") < text.indexOf("当前相关"))
         assertTrue(text.contains("每天不超过 3 条"))
@@ -76,7 +85,9 @@ class MemoryInjectionBuilderTest {
         dao.seed(
             entry("1", MemoryKind.INFERENCE, "user", "老大可能喜欢清淡口味", confidence = 0.4),
         )
-        val text = build(dao).coreContent
+        // 推断不进「关于用户」，只在被召回时出现——它本来就不该当背景事实。
+        dao.searchResult = dao.entries.values.toList()
+        val text = buildInjection(dao, query = "口味").context.coreContent
         assertTrue(text.contains("（推断）"))
     }
 
@@ -102,5 +113,57 @@ class MemoryInjectionBuilderTest {
         val context = build(dao, window = 8_000)
         assertTrue(context.coreTruncated)
         assertTrue(context.coreContent.length <= context.coreBudgetChars)
+    }
+
+    @Test
+    fun `subject mentioned in the query is recalled as relevant`() {
+        val dao = FakeMemoryDao()
+        dao.seed(entry("1", MemoryKind.FACT, "app:微信", "微信里不要发长语音"))
+        // 关于 user 的条目始终注入；app 主题只在被提及时召回
+        val withoutQuery = build(dao)
+        assertFalse(withoutQuery.coreContent.contains("不要发长语音"))
+
+        val withQuery = buildInjection(dao, query = "帮我在微信里回一下").context
+        assertTrue(withQuery.coreContent.contains("不要发长语音"))
+    }
+
+    @Test
+    fun `full text recall pulls entries the subject match misses`() {
+        val dao = FakeMemoryDao()
+        dao.seed(entry("1", MemoryKind.FACT, "topic:缓存", "缓存策略分三层"))
+        dao.searchResult = dao.entries.values.toList()
+
+        val injection = buildInjection(dao, query = "我们上次说的缓存")
+        assertTrue(injection.context.coreContent.contains("缓存策略分三层"))
+        assertTrue(injection.hitIds.contains("1"))
+    }
+
+    @Test
+    fun `user stated facts outrank model inferences`() {
+        val now = 1_000_000L
+        fun domain(id: String, kind: MemoryKind, source: MemorySource, confidence: Double) =
+            MemoryEntry(
+                id = id,
+                scope = "main",
+                kind = kind,
+                subject = "user",
+                content = "x",
+                payloadJson = "{}",
+                confidence = confidence,
+                source = source,
+                evidenceId = null,
+                status = "active",
+                validFrom = 1_000,
+                validTo = null,
+                supersededBy = null,
+                revision = 0,
+                createdAt = 1_000,
+                updatedAt = 1_000,
+                lastHitAt = null,
+                hitCount = 0,
+            )
+        val user = domain("1", MemoryKind.FACT, MemorySource.USER, 0.9)
+        val model = domain("2", MemoryKind.INFERENCE, MemorySource.MODEL, 0.4)
+        assertTrue(MemoryInjectionBuilder.score(user, now) > MemoryInjectionBuilder.score(model, now))
     }
 }

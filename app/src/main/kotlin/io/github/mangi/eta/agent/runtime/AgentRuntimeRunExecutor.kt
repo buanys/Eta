@@ -186,6 +186,7 @@ internal class AgentRuntimeRunExecutor(
                         conversationId = conversationId,
                         scope = runProfile.memoryScope,
                         contextWindow = request.config.contextWindow,
+                        query = request.prompt,
                         markdown = { AssistantMemoryRepository.snapshot(appContext) },
                     )
                 }.getOrElse { throwable ->
@@ -200,6 +201,7 @@ internal class AgentRuntimeRunExecutor(
                         conversationId = conversationId,
                         scope = AgentRunProfile.CHAT.memoryScope,
                         contextWindow = request.config.contextWindow,
+                        query = request.prompt,
                         markdown = { AgentMemoryRepository.snapshot() },
                     )
                 }.getOrElse { throwable ->
@@ -709,12 +711,15 @@ private fun injectedOrMarkdown(
     conversationId: String?,
     scope: String,
     contextWindow: Int?,
+    query: String?,
     markdown: () -> AgentMemorySnapshot,
 ): AgentMemoryContext = runBlocking {
-    val injected = MemoryInjectionBuilder.build(
-        MemoryRepository.forScope(appContext, scope),
-        contextWindow,
-    )
-    if (injected.coreContent.isNotBlank()) return@runBlocking injected
+    val repository = MemoryRepository.forScope(appContext, scope)
+    val injection = MemoryInjectionBuilder.build(repository, contextWindow, query)
+    if (injection.hitIds.isNotEmpty()) {
+        // 一次 run 只写一次命中记录，不放在逐条读取的路径上。
+        runCatching { repository.flushHits(injection.hitIds) }
+    }
+    if (injection.context.coreContent.isNotBlank()) return@runBlocking injection.context
     ConversationMemoryPins.contextFor(conversationId, markdown(), contextWindow)
 }

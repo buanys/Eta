@@ -5,33 +5,72 @@ import io.github.mangi.eta.data.model.MemoryKind
 import io.github.mangi.eta.data.model.MemorySource
 import io.github.mangi.eta.data.repository.MemoryRepository
 
+/** 一次注入的结果：文本上下文 + 本次真正用到的条目（用于回写命中记录）。 */
+internal data class MemoryInjection(
+    val context: AgentMemoryContext,
+    val hitIds: List<String>,
+)
+
 /**
  * 把条目化的记忆组装成注入系统提示的文本。
  *
- * 三段：授权与约束 / 关于用户 / 当前相关。分组的理由不是好看，是用途不同——
- * 前两段是长期背景，第三段随对话变化，混在一起模型分不清哪些是规矩、哪些是线索。
+ * 三段：授权与约束 / 关于用户 / 当前相关。
+ * - 前两段是长期背景，始终注入（它们是规矩和身份，不随对话变化）。
+ * - 第三段按当前意图召回，只在相关时出现。
  *
  * `taboo` 不展示：它不是知识，是闸。展示出来等于把「不许提的事」写进正文。
  */
 internal object MemoryInjectionBuilder {
 
-    suspend fun build(repository: MemoryRepository, contextWindow: Int?): AgentMemoryContext {
-        val entries = runCatching { repository.active().filterNot { it.kind == MemoryKind.TABOO } }
+    private const val RECENT_HIT_DAYS = 7L
+    private const val RECENT_HIT_LIMIT = 20
+    private const val FTS_LIMIT = 20
+    private const val DAY_MS = 86_400_000.0
+
+    suspend fun build(
+        repository: MemoryRepository,
+        contextWindow: Int?,
+        query: String? = null,
+    ): MemoryInjection {
+        val all = runCatching { repository.active().filterNot { it.kind == MemoryKind.TABOO } }
             .getOrNull()
             .orEmpty()
-        if (entries.isEmpty()) return AgentMemoryContextBuilder.empty(contextWindow)
+        if (all.isEmpty()) {
+            return MemoryInjection(AgentMemoryContextBuilder.empty(contextWindow), emptyList())
+        }
 
         val budget = AgentMemoryContextBuilder.coreBudgetChars(contextWindow)
-        val ordered = entries.sortedWith(
-            compareByDescending<MemoryEntry> { it.confidence }.thenByDescending { it.updatedAt },
-        )
+        val now = System.currentTimeMillis()
 
-        val rules = ordered.filter { it.kind == MemoryKind.AUTHORIZATION || it.kind == MemoryKind.CONSTRAINT }
-        val aboutUser = ordered.filter { isAboutUser(it) }
-        val relevant = ordered.filter { it !in rules && it !in aboutUser }
+        // 三路召回，按 id 去重。
+        val recalled = LinkedHashMap<String, MemoryEntry>()
+        if (!query.isNullOrBlank()) {
+            // A. subject 精确：条目主题词出现在当前输入里
+            all.filter { subjectMatches(it, query) }.forEach { recalled[it.id] = it }
+            // B. 全文：FTS5 MATCH
+            runCatching { repository.search(query, FTS_LIMIT) }
+                .getOrNull()
+                .orEmpty()
+                .filterNot { it.kind == MemoryKind.TABOO }
+                .forEach { recalled[it.id] = it }
+        }
+        // C. 最近命中：近 7 天被用过且置信度够
+        runCatching {
+            repository.recentlyHit(now - (RECENT_HIT_DAYS * 86_400_000L), RECENT_HIT_LIMIT)
+        }.getOrNull().orEmpty().forEach { recalled[it.id] = it }
+
+        // 长期背景：规矩与身份，始终注入。
+        val rules = all.filter { it.kind == MemoryKind.AUTHORIZATION || it.kind == MemoryKind.CONSTRAINT }
+        val aboutUser = all.filter { isAboutUser(it) }
+        // 当前相关：召回到的、且不属于上面两段的。
+        val background = (rules + aboutUser).mapTo(mutableSetOf()) { it.id }
+        val relevant = recalled.values
+            .filter { it.id !in background }
+            .sortedByDescending { score(it, now) }
 
         val body = StringBuilder()
         var truncated = false
+        val included = mutableListOf<String>()
         fun appendGroup(title: String, group: List<MemoryEntry>) {
             if (group.isEmpty() || body.length >= budget) return
             body.append("## ").append(title).append('\n')
@@ -45,24 +84,52 @@ internal object MemoryInjectionBuilder {
                 body.append("- ").append(entry.content)
                 if (entry.kind == MemoryKind.INFERENCE) body.append("（推断）")
                 body.append('\n')
+                included += entry.id
             }
         }
-        appendGroup("授权与约束", rules)
-        appendGroup("关于用户", aboutUser)
+        appendGroup("授权与约束", rules.sortedByDescending { score(it, now) })
+        appendGroup("关于用户", aboutUser.sortedByDescending { score(it, now) })
         appendGroup("当前相关", relevant)
 
         val content = body.toString().trim()
-        if (content.isBlank()) return AgentMemoryContextBuilder.empty(contextWindow)
-
-        return AgentMemoryContext(
-            enabled = true,
-            revision = revisionOf(entries),
-            byteSize = content.length * 2,
-            coreContent = content,
-            coreTruncated = truncated,
-            headingIndex = "",
-            coreBudgetChars = budget,
+        if (content.isBlank()) {
+            return MemoryInjection(AgentMemoryContextBuilder.empty(contextWindow), emptyList())
+        }
+        return MemoryInjection(
+            context = AgentMemoryContext(
+                enabled = true,
+                revision = revisionOf(all),
+                byteSize = content.length * 2,
+                coreContent = content,
+                coreTruncated = truncated,
+                headingIndex = "",
+                coreBudgetChars = budget,
+            ),
+            hitIds = included,
         )
+    }
+
+    /**
+     * 召回打分：来源 0.5 + 置信度 0.3 + 时效 0.2。
+     * 用户亲口说的比模型推的重，越新越靠前。
+     */
+    internal fun score(entry: MemoryEntry, now: Long): Double {
+        val days = ((now - entry.updatedAt).coerceAtLeast(0)) / DAY_MS
+        val recency = 1.0 / (1.0 + days / 30.0)
+        return 0.5 * sourceWeight(entry.source) + 0.3 * entry.confidence + 0.2 * recency
+    }
+
+    private fun sourceWeight(source: MemorySource): Double = when (source) {
+        MemorySource.USER -> 1.0
+        MemorySource.TOOL -> 0.9
+        MemorySource.IMPORT -> 0.8
+        MemorySource.MODEL -> 0.6
+    }
+
+    /** subject 的冒号后半段出现在当前输入里，就算相关（app:微信 → 输入含「微信」）。 */
+    private fun subjectMatches(entry: MemoryEntry, query: String): Boolean {
+        val key = entry.subject.substringAfter(':', "").trim()
+        return key.isNotBlank() && query.contains(key, ignoreCase = true)
     }
 
     /** 关于人的事实与偏好进「关于用户」，其他（app / place / topic）归「当前相关」。 */
