@@ -75,6 +75,7 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.UserMessageUi
+import io.github.mangi.eta.ui.state.toAgentChatMessageUi
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -142,6 +143,9 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
      * 而不是每次生成一个新的随机 key 然后从零开始。
      */
     private val conversationKey = "eta_assistant"
+
+    /** 面板上最多铺多少条历史，避免长会话一次渲染过多。 */
+    private val uiHistoryLimit = 60
     private var conversationHistory = emptyList<AgentModelClient.ConversationMessage>()
 
     private var windowManager: WindowManager? = null
@@ -608,6 +612,34 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         }
     }
 
+    /**
+     * 唤起时把最近的对话铺到面板上。
+     *
+     * 模型侧的历史由 [restoreConversationHistory] 恢复，这里管的是屏幕：
+     * 两边读同一张表，保证「它记得」和「你看得到」是同一份内容。
+     * 只取最近 [uiHistoryLimit] 条，长会话不会一次铺满。
+     */
+    private suspend fun restoreUiMessages() {
+        if (uiState.messages.isNotEmpty()) return
+        val conversationId = AgentConversationIdentity.archiveConversationId(
+            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
+            conversationKey,
+        )
+        val rows = runCatching {
+            EtaDatabase.get(this).conversationDao().recentMessageRows(conversationId, uiHistoryLimit)
+        }.getOrNull().orEmpty().reversed()
+        if (rows.isEmpty()) return
+        // 和主聊天共用同一套投影：图片、引用来源、用量、工具摘要都还原，
+        // 不在这里另写一份简化版，否则两边迟早显示不一致。
+        val restored = rows.mapNotNull { row ->
+            if (row.content.isBlank()) return@mapNotNull null
+            row.toAgentChatMessageUi()
+        }
+        if (restored.isNotEmpty()) {
+            uiState = uiState.copy(messages = restored)
+        }
+    }
+
     private fun submitPrompt(prompt: String) = submitPromptInternal(prompt, fromSpeech = false)
 
     private fun submitPromptInternal(prompt: String, fromSpeech: Boolean) {
@@ -632,6 +664,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         updateSoftInput(visible = false)
         runJob = scope.launch {
             restoreConversationHistory()
+            restoreUiMessages()
             val speechConfig = if (fromSpeech) SpeechSettingsRepository.settings() else null
             val screen = capture?.snapshot() ?: EtaAssistantScreenContext.Snapshot()
             val runImages = listOfNotNull(screen.image)

@@ -237,7 +237,7 @@ internal object AgentConversationStore {
                         id = messageId, conversationId = conversation.id, sortIndex = 0,
                         type = conversation.messageType.orEmpty(), content = conversation.messagePreview.orEmpty(),
                         toolName = conversation.toolName,
-                    ).toMessageOrNull()
+                    ).toAgentChatMessageUi()
                 }),
                 input = "", isStreaming = false, thinkingEnabled = effort.enablesReasoning,
                 reasoningEffort = effort, modelId = conversation.modelId, isConversationLoaded = false,
@@ -335,7 +335,7 @@ internal object AgentConversationStore {
     private suspend fun loadMessagePage(dao: ConversationDao, conversationId: String, before: Int): MessagePage {
         val rows = dao.messagesBefore(conversationId, before, MESSAGE_LOAD_PAGE_SIZE)
         val startIndex = rows.firstOrNull()?.sortIndex ?: 0
-        return MessagePage(rows.mapNotNull { it.toMessageOrNull() }, startIndex, dao.hasMessagesBefore(conversationId, startIndex))
+        return MessagePage(rows.mapNotNull { it.toAgentChatMessageUi() }, startIndex, dao.hasMessagesBefore(conversationId, startIndex))
     }
 
     suspend fun loadAllMessages(context: Context, conversationId: String): List<AgentChatMessageUi> =
@@ -347,7 +347,7 @@ internal object AgentConversationStore {
                     var offset = 0
                     while (true) {
                         val page = dao.messagesPage(conversationId, MESSAGE_LOAD_PAGE_SIZE, offset)
-                        page.mapNotNullTo(this) { it.toMessageOrNull() }
+                        page.mapNotNullTo(this) { it.toAgentChatMessageUi() }
                         if (page.size < MESSAGE_LOAD_PAGE_SIZE) break
                         offset += page.size
                     }
@@ -613,151 +613,6 @@ internal object AgentConversationStore {
             else -> null
         }
 
-    private fun ConversationMessageEntity.toMessageOrNull(): AgentChatMessageUi? =
-        when (type) {
-            TYPE_USER -> UserMessageUi(
-                id = id,
-                content = content,
-                images = imagesJson.toStringList(),
-                isEdited = isEdited,
-            )
-
-            TYPE_ASSISTANT -> AgentMessageUi(
-                id = id,
-                content = content,
-                isStreaming = false,
-                renderMarkdown = renderMarkdown ?: true,
-                usage = TokenUsageUi(
-                    contextTokens = contextTokens,
-                    inputTokens = inputTokens,
-                    outputTokens = outputTokens,
-                    reasoningTokens = reasoningTokens,
-                    cachedTokens = cachedTokens,
-                    cacheWriteTokens = cacheWriteTokens,
-                    stepCount = stepCount,
-                    llmMs = llmMs,
-                    toolMs = toolMs,
-                    ttftMs = ttftMs,
-                    ttftSteps = ttftSteps,
-                    decodeMs = decodeMs,
-                    decodeTokens = decodeTokens,
-                ).takeUnless { it.isEmpty },
-                sources = sourcesJson.toSourceList(),
-            )
-
-            TYPE_SYSTEM_NOTICE -> SystemNoticeCode.fromWireValue(content)?.let { code ->
-                val noticeUsage = TokenUsageUi(
-                    inputTokens = inputTokens,
-                    outputTokens = outputTokens,
-                    reasoningTokens = reasoningTokens,
-                    cachedTokens = cachedTokens,
-                    cacheWriteTokens = cacheWriteTokens,
-                    requestKind = if (code == SystemNoticeCode.ContextCompaction) {
-                        io.github.mangi.eta.agent.runtime.AgentTokenUsage.REQUEST_KIND_COMPACTION
-                    } else null,
-                    stepCount = stepCount,
-                    llmMs = llmMs,
-                    toolMs = toolMs,
-                    ttftMs = ttftMs,
-                    ttftSteps = ttftSteps,
-                    decodeMs = decodeMs,
-                    decodeTokens = decodeTokens,
-                ).takeUnless { it.isEmpty }
-                val storedBefore = if (code == SystemNoticeCode.ContextCompaction && noticeUsage != null) {
-                    contextTokens
-                } else null
-                SystemNoticeMessageUi(
-                    id = id,
-                    code = code,
-                    detail = resultSummary,
-                    contextTokens = if (storedBefore != null) null else contextTokens,
-                    usage = noticeUsage,
-                    archiveId = compactionArchiveId.orEmpty(),
-                    tokensBefore = storedBefore,
-                )
-            }
-
-            TYPE_THINKING -> ThinkingMessageUi(
-                id = id,
-                content = content,
-                isStreaming = false,
-                elapsedSeconds = elapsedSeconds,
-                collapsed = true,
-            )
-
-            TYPE_TOOL -> ToolActivityMessageUi(
-                id = id,
-                toolName = toolName.orEmpty(),
-                status = toolStatus.orEmpty().toToolStatus(),
-                argumentsSummary = argumentsSummary.orEmpty(),
-                command = content.takeIf(String::isNotBlank),
-                resultSummary = resultSummary,
-                imageCount = imageCount,
-            )
-
-            TYPE_TOOL_SUMMARY -> ToolSummaryMessageUi(
-                id = id,
-                tools = toolsJson.toStringList(),
-            )
-
-            else -> null
-        }
-
-    private fun String.toToolStatus(): ToolActivityStatusUi =
-        runCatching { ToolActivityStatusUi.valueOf(this) }.getOrNull()
-            ?.let { status ->
-                if (status == ToolActivityStatusUi.Running) ToolActivityStatusUi.Unknown else status
-            }
-            ?: ToolActivityStatusUi.Unknown
-
-    private fun List<String>.toJsonArrayString(): String =
-        JSONArray().also { array ->
-            forEach { array.put(it) }
-        }.toString()
-
-    private fun String.toStringList(): List<String> =
-        runCatching {
-            val array = JSONArray(this)
-            buildList {
-                for (index in 0 until array.length()) {
-                    array.optString(index).takeIf { it.isNotBlank() }?.let(::add)
-                }
-            }
-        }.getOrDefault(emptyList())
-
-    private fun List<MessageSourceUi>.toSourcesJsonString(): String =
-        if (isEmpty()) {
-            "[]"
-        } else {
-            JSONArray().also { array ->
-                forEach { source ->
-                    array.put(
-                        org.json.JSONObject()
-                            .put("url", source.url)
-                            .put("title", source.title),
-                    )
-                }
-            }.toString()
-        }
-
-    private fun String.toSourceList(): List<MessageSourceUi> =
-        if (isBlank() || this == "[]") {
-            emptyList()
-        } else {
-            runCatching {
-                val array = JSONArray(this)
-                buildList {
-                    for (index in 0 until array.length()) {
-                        val item = array.optJSONObject(index) ?: continue
-                        val url = item.optString("url").trim()
-                        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
-                            add(MessageSourceUi(url = url, title = item.optString("title").trim()))
-                        }
-                    }
-                }
-            }.getOrDefault(emptyList())
-        }
-
     private fun List<ConversationMessageEntity>.toLegacyHistory(): List<AgentModelClient.ConversationMessage> =
         mapNotNull { message ->
             when (message.type) {
@@ -777,12 +632,160 @@ internal object AgentConversationStore {
             }
         }
 
-    private const val TYPE_USER = "user"
-    private const val TYPE_ASSISTANT = "assistant"
-    private const val TYPE_SYSTEM_NOTICE = "system_notice"
-    private const val TYPE_THINKING = "thinking"
-    private const val TYPE_TOOL = "tool"
-    private const val TYPE_TOOL_SUMMARY = "tool_summary"
-    private const val MESSAGE_LOAD_PAGE_SIZE = 128
-    private const val LEGACY_UNNAMED_TITLE = "新对话"
 }
+
+/** 语音面板与主聊天共用同一套消息投影，避免两边显示不一致。 */
+internal fun ConversationMessageEntity.toAgentChatMessageUi(): AgentChatMessageUi? =
+    when (type) {
+        TYPE_USER -> UserMessageUi(
+            id = id,
+            content = content,
+            images = imagesJson.toStringList(),
+            isEdited = isEdited,
+        )
+
+        TYPE_ASSISTANT -> AgentMessageUi(
+            id = id,
+            content = content,
+            isStreaming = false,
+            renderMarkdown = renderMarkdown ?: true,
+            usage = TokenUsageUi(
+                contextTokens = contextTokens,
+                inputTokens = inputTokens,
+                outputTokens = outputTokens,
+                reasoningTokens = reasoningTokens,
+                cachedTokens = cachedTokens,
+                cacheWriteTokens = cacheWriteTokens,
+                stepCount = stepCount,
+                llmMs = llmMs,
+                toolMs = toolMs,
+                ttftMs = ttftMs,
+                ttftSteps = ttftSteps,
+                decodeMs = decodeMs,
+                decodeTokens = decodeTokens,
+            ).takeUnless { it.isEmpty },
+            sources = sourcesJson.toSourceList(),
+        )
+
+        TYPE_SYSTEM_NOTICE -> SystemNoticeCode.fromWireValue(content)?.let { code ->
+            val noticeUsage = TokenUsageUi(
+                inputTokens = inputTokens,
+                outputTokens = outputTokens,
+                reasoningTokens = reasoningTokens,
+                cachedTokens = cachedTokens,
+                cacheWriteTokens = cacheWriteTokens,
+                requestKind = if (code == SystemNoticeCode.ContextCompaction) {
+                    io.github.mangi.eta.agent.runtime.AgentTokenUsage.REQUEST_KIND_COMPACTION
+                } else null,
+                stepCount = stepCount,
+                llmMs = llmMs,
+                toolMs = toolMs,
+                ttftMs = ttftMs,
+                ttftSteps = ttftSteps,
+                decodeMs = decodeMs,
+                decodeTokens = decodeTokens,
+            ).takeUnless { it.isEmpty }
+            val storedBefore = if (code == SystemNoticeCode.ContextCompaction && noticeUsage != null) {
+                contextTokens
+            } else null
+            SystemNoticeMessageUi(
+                id = id,
+                code = code,
+                detail = resultSummary,
+                contextTokens = if (storedBefore != null) null else contextTokens,
+                usage = noticeUsage,
+                archiveId = compactionArchiveId.orEmpty(),
+                tokensBefore = storedBefore,
+            )
+        }
+
+        TYPE_THINKING -> ThinkingMessageUi(
+            id = id,
+            content = content,
+            isStreaming = false,
+            elapsedSeconds = elapsedSeconds,
+            collapsed = true,
+        )
+
+        TYPE_TOOL -> ToolActivityMessageUi(
+            id = id,
+            toolName = toolName.orEmpty(),
+            status = toolStatus.orEmpty().toToolStatus(),
+            argumentsSummary = argumentsSummary.orEmpty(),
+            command = content.takeIf(String::isNotBlank),
+            resultSummary = resultSummary,
+            imageCount = imageCount,
+        )
+
+        TYPE_TOOL_SUMMARY -> ToolSummaryMessageUi(
+            id = id,
+            tools = toolsJson.toStringList(),
+        )
+
+        else -> null
+    }
+
+internal fun String.toToolStatus(): ToolActivityStatusUi =
+    runCatching { ToolActivityStatusUi.valueOf(this) }.getOrNull()
+        ?.let { status ->
+            if (status == ToolActivityStatusUi.Running) ToolActivityStatusUi.Unknown else status
+        }
+        ?: ToolActivityStatusUi.Unknown
+
+internal fun List<String>.toJsonArrayString(): String =
+    JSONArray().also { array ->
+        forEach { array.put(it) }
+    }.toString()
+
+internal fun String.toStringList(): List<String> =
+    runCatching {
+        val array = JSONArray(this)
+        buildList {
+            for (index in 0 until array.length()) {
+                array.optString(index).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+    }.getOrDefault(emptyList())
+
+internal fun List<MessageSourceUi>.toSourcesJsonString(): String =
+    if (isEmpty()) {
+        "[]"
+    } else {
+        JSONArray().also { array ->
+            forEach { source ->
+                array.put(
+                    org.json.JSONObject()
+                        .put("url", source.url)
+                        .put("title", source.title),
+                )
+            }
+        }.toString()
+    }
+
+internal fun String.toSourceList(): List<MessageSourceUi> =
+    if (isBlank() || this == "[]") {
+        emptyList()
+    } else {
+        runCatching {
+            val array = JSONArray(this)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val url = item.optString("url").trim()
+                    if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+                        add(MessageSourceUi(url = url, title = item.optString("title").trim()))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+
+private const val TYPE_USER = "user"
+private const val TYPE_ASSISTANT = "assistant"
+private const val TYPE_SYSTEM_NOTICE = "system_notice"
+private const val TYPE_THINKING = "thinking"
+private const val TYPE_TOOL = "tool"
+private const val TYPE_TOOL_SUMMARY = "tool_summary"
+private const val MESSAGE_LOAD_PAGE_SIZE = 128
+private const val LEGACY_UNNAMED_TITLE = "新对话"
