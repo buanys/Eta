@@ -9,23 +9,24 @@ import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 
 /** 管理可替换的模型上下文；持久快照先提交，运行 transcript 始终追加。 */
 internal class AgentContextSession(
-    private val config: AgentModelClient.ModelConfig,
-    private val messages: JSONArray,
-    private val systemCount: Int,
-    private val operationId: String,
-    private val provider: AgentProviderClient,
-    private val runController: AgentRunController,
-    private val sensitiveIds: () -> Set<String>,
-    private val onEvent: (AgentEvent) -> Unit,
-    private val onContextSnapshot: (AgentContextSnapshot) -> Unit,
-    private val transcriptSize: () -> Int = { 0 },
-    private val roleplay: Boolean = false,
-    private val mainToolsProvider: () -> JSONArray = { JSONArray() },
-    private val mainSessionId: String = operationId,
-    private val messageProjector: ((JSONArray) -> JSONArray)? = null,
-    private val enableCacheReuse: Boolean = false,
+    private val config: AgentContextConfig,
 ) {
-    private val contextWindow: Int = resolveWindow(config.knownContextWindow)
+    private val messages = config.messages
+    private val systemCount = config.systemCount
+    private val operationId = config.operationId
+    private val provider = config.provider
+    private val runController = config.runController
+    private val sensitiveIds = config.sensitiveIds
+    private val onEvent = config.onEvent
+    private val onContextSnapshot = config.onContextSnapshot
+    private val transcriptSize = config.transcriptSize
+    private val roleplay = config.roleplay
+    private val mainToolsProvider = config.mainToolsProvider
+    private val mainSessionId = config.mainSessionId
+    private val messageProjector = config.messageProjector
+    private val enableCacheReuse = config.enableCacheReuse
+
+    private val contextWindow: Int = resolveWindow(config.modelConfig.knownContextWindow)
     private var inputTokens: Int? = null
     private var compacted = false
     private var consumedSupplementCount = 0
@@ -90,7 +91,7 @@ internal class AgentContextSession(
             }
             return
         }
-        if (!force && (!config.autoCompactionEnabled || before == null ||
+        if (!force && (!config.modelConfig.autoCompactionEnabled || before == null ||
                 before < contextWindow * TRIGGER_RATIO)
         ) {
             try {
@@ -108,7 +109,7 @@ internal class AgentContextSession(
         onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_STARTED, before))
         try {
             val outcome = AgentContextCompactor(
-                config = config,
+                config = config.modelConfig,
                 provider = provider,
                 controller = runController,
                 roleplay = roleplay,

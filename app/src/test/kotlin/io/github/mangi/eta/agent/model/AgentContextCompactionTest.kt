@@ -130,9 +130,19 @@ class AgentContextCompactionTest {
     fun truncatedSummaryNeverReplacesOriginalContext() {
         val original = jsonHistory()
         val before = original.toString()
-        val session = AgentContextSession(config, original, 1, "operation", provider { _, _ ->
-            response("半截摘要", "length")
-        }, AgentRunController(), { emptySet() }, {}, { fail("不应提交快照") })
+        val session = AgentContextSession(
+            AgentContextConfig(
+                modelConfig = config,
+                messages = original,
+                systemCount = 1,
+                operationId = "operation",
+                provider = provider { _, _ -> response("半截摘要", "length") },
+                runController = AgentRunController(),
+                sensitiveIds = { emptySet() },
+                onEvent = {},
+                onContextSnapshot = { fail("不应提交快照") },
+            ),
+        )
         assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
         assertEquals(before, original.toString())
         assertNull(session.snapshot())
@@ -144,10 +154,22 @@ class AgentContextCompactionTest {
             val original = jsonHistory()
             val before = original.toString()
             val controller = AgentRunController()
-            val session = AgentContextSession(config, original, 1, "operation", provider { _, _ ->
-                if (cancel) controller.cancel()
-                response("有界摘要")
-            }, controller, { emptySet() }, {}, { throw IllegalStateException("fixture storage failure") })
+            val session = AgentContextSession(
+                AgentContextConfig(
+                    modelConfig = config,
+                    messages = original,
+                    systemCount = 1,
+                    operationId = "operation",
+                    provider = provider { _, _ ->
+                        if (cancel) controller.cancel()
+                        response("有界摘要")
+                    },
+                    runController = controller,
+                    sensitiveIds = { emptySet() },
+                    onEvent = {},
+                    onContextSnapshot = { throw IllegalStateException("fixture storage failure") },
+                ),
+            )
             assertThrows(Exception::class.java) { session.compact(force = true) }
             assertEquals(before, original.toString())
             assertNull(session.snapshot())
@@ -213,7 +235,7 @@ class AgentContextCompactionTest {
         messages.put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_current")
             .put("content", "工具结果"))
         val original = messages.toString()
-        val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
+        val session = testSession(config, messages, 1, "operation", provider { _, _ ->
             fail("签名未用前不能改写历史")
             response("不应执行")
         }, AgentRunController(), { emptySet() }, {}, { fail("不应提交快照") })
@@ -557,3 +579,27 @@ class AgentContextCompactionTest {
             block(request, onEvent)
     }
 }
+
+private fun testSession(
+    config: AgentModelClient.ModelConfig,
+    messages: JSONArray,
+    systemCount: Int,
+    operationId: String,
+    provider: AgentProviderClient,
+    runController: AgentRunController,
+    sensitiveIds: () -> Set<String>,
+    onEvent: (AgentEvent) -> Unit,
+    onContextSnapshot: (AgentContextSnapshot) -> Unit,
+) = AgentContextSession(
+    AgentContextConfig(
+        modelConfig = config,
+        messages = messages,
+        systemCount = systemCount,
+        operationId = operationId,
+        provider = provider,
+        runController = runController,
+        sensitiveIds = sensitiveIds,
+        onEvent = onEvent,
+        onContextSnapshot = onContextSnapshot,
+    ),
+)

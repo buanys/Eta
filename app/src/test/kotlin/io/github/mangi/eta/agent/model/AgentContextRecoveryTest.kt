@@ -107,7 +107,7 @@ class AgentContextRecoveryTest {
     fun compactionDoesNotRepeatUntilNewUsageArrives() {
         val messages = messages()
         var summaries = 0
-        val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
+        val session = testSession(config, messages, 1, "operation", provider { _, _ ->
             summaries++
             response("历史已完成。")
         }, AgentRunController(), { emptySet() }, {}, {})
@@ -124,7 +124,7 @@ class AgentContextRecoveryTest {
             val messages = messages()
             val original = messages.toString()
             var requests = 0
-            val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
+            val session = testSession(config, messages, 1, "operation", provider { _, _ ->
                 requests++
                 throw AgentModelFailure(code, true, "fixture")
             }, AgentRunController(), { emptySet() }, {}, { fail("失败摘要不能提交") })
@@ -142,7 +142,7 @@ class AgentContextRecoveryTest {
             val messages = messages()
             val original = messages.toString()
             var requests = 0
-            val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
+            val session = testSession(config, messages, 1, "operation", provider { _, _ ->
                 requests++
                 response(content, stop)
             }, AgentRunController(), { emptySet() }, {}, { fail("不应提交无效摘要") })
@@ -193,7 +193,7 @@ class AgentContextRecoveryTest {
         val messages = messages()
         val original = messages.toString()
         val controller = AgentRunController()
-        val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
+        val session = testSession(config, messages, 1, "operation", provider { _, _ ->
             controller.cancel()
             response("不应提交")
         }, controller, { emptySet() }, {}, { fail("取消时不能提交") })
@@ -228,3 +228,27 @@ class AgentContextRecoveryTest {
             block(request, onEvent)
     }
 }
+
+private fun testSession(
+    config: AgentModelClient.ModelConfig,
+    messages: JSONArray,
+    systemCount: Int,
+    operationId: String,
+    provider: AgentProviderClient,
+    runController: AgentRunController,
+    sensitiveIds: () -> Set<String>,
+    onEvent: (AgentEvent) -> Unit,
+    onContextSnapshot: (AgentContextSnapshot) -> Unit,
+) = AgentContextSession(
+    AgentContextConfig(
+        modelConfig = config,
+        messages = messages,
+        systemCount = systemCount,
+        operationId = operationId,
+        provider = provider,
+        runController = runController,
+        sensitiveIds = sensitiveIds,
+        onEvent = onEvent,
+        onContextSnapshot = onContextSnapshot,
+    ),
+)

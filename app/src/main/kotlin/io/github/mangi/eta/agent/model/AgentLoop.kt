@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
@@ -59,6 +60,7 @@ internal class AgentLoop(
     private val onTranscript: (List<AgentModelClient.ConversationMessage>) -> Unit = {},
     private val purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
     private val roleplayContext: RoleplayRunContext? = null,
+    private val runProfile: AgentRunProfile = AgentRunProfile.CHAT,
     initialSupplementIndex: Int = 0,
 ) {
     data class Result(
@@ -84,13 +86,24 @@ internal class AgentLoop(
     private val searchedWebSources = mutableListOf<CitationSource>()
     private var precedingTools: JSONArray? = null
     private val context = AgentContextSession(
-        config, messages, systemCount, operationId, provider, runController,
-        { sensitiveToolCallIds }, onEvent, onContextSnapshot, { transcript.length() },
-        roleplay = roleplayContext != null,
-        mainToolsProvider = { precedingTools ?: tools },
-        mainSessionId = sessionId,
-        messageProjector = { source -> roleplayContext?.projectMessages(source) ?: source },
-        enableCacheReuse = true,
+        AgentContextConfig(
+            modelConfig = config,
+            messages = messages,
+            systemCount = systemCount,
+            operationId = operationId,
+            provider = provider,
+            runController = runController,
+            sensitiveIds = { sensitiveToolCallIds },
+            onEvent = onEvent,
+            onContextSnapshot = onContextSnapshot,
+            transcriptSize = { transcript.length() },
+            roleplay = roleplayContext != null,
+            mainToolsProvider = { precedingTools ?: tools },
+            mainSessionId = sessionId,
+            messageProjector = { source -> roleplayContext?.projectMessages(source) ?: source },
+            enableCacheReuse = true,
+            runProfile = runProfile,
+        ),
     )
     private var supplementIndex = initialSupplementIndex
 

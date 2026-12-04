@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
@@ -131,6 +132,7 @@ internal object AgentModelClient {
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
         traceId: String = "",
+        runProfile: AgentRunProfile = AgentRunProfile.CHAT,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         val modelTraceId = traceId.ifBlank { operationId }
@@ -287,6 +289,7 @@ internal object AgentModelClient {
             onEvent = onEvent,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
             roleplayContext = roleplayContext,
+            runProfile = runProfile,
             initialSupplementIndex = initialSupplementIndex,
             toolsForRound = ::toolsForRound,
         )
