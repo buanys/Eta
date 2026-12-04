@@ -31,7 +31,7 @@ import androidx.room.migration.Migration
         TraceSpanEntity::class,
         TraceGoldenPathEntity::class,
     ],
-    version = 32,
+version = 33,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -83,6 +83,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_29_30,
                         MIGRATION_30_31,
                         MIGRATION_31_32,
+                        MIGRATION_32_33,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -228,7 +229,14 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
+        // v31：上游新增，持久化回答的参考来源列表
         internal val MIGRATION_30_31 = Migration(30, 31) { database ->
+            database.execSQL(
+                "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        }
+
+        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS usage_events (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
@@ -256,7 +264,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
-        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
+        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS trace_spans (" +
                     "span_id TEXT NOT NULL PRIMARY KEY, " +
