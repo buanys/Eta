@@ -1,103 +1,123 @@
 package io.github.mangi.eta.agent.model.catalog
 
-import io.github.mangi.eta.data.repository.AgentMemoryStore
+import io.github.mangi.eta.data.model.MemoryKind
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 声明持久记忆的有界读取与原子局部更新工具。 */
+/**
+ * 记忆工具：条目化的增删改查。
+ *
+ * 旧的两个（`memory_get` 分页读文件、`memory_write` 改章节）已下线。
+ * 两套语义并存会让模型混淆「写文件」和「加条目」，产生的数据一半是脏的，
+ * 而且不报错——不报错的脏数据比崩溃更难查。
+ */
 internal object AgentMemoryToolCatalog {
-    fun appendTo(tools: JSONArray, writable: Boolean = true) {
-        tools
-            .put(
-                AgentToolSchema.function(
-                    name = "memory_get",
-                    description = "Read persistent cross-conversation memory from MEMORY.md. Core memory and the heading index are already provided at run start, so call this only to inspect details, answer what is remembered, or refresh after a conflict. Use query for just-in-time retrieval instead of reading the whole file.",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "query",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("maxLength", 500)
-                                        .put("description", "Optional case-insensitive text to search for in the full memory file."),
-                                )
-                                .put(
-                                    "start_line",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", 1)
-                                        .put("description", "1-based first line for paged reading when query is omitted; default 1."),
-                                )
-                                .put(
-                                    "max_chars",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", AgentMemoryStore.MIN_READ_CHARS)
-                                        .put("maximum", AgentMemoryStore.MAX_READ_CHARS)
-                                        .put("description", "Maximum returned characters; default 12000, maximum 32000."),
-                                ),
-                        ),
-                ),
-            )
-        if (!writable) return
-        tools
-            .put(
-                AgentToolSchema.function(
-                    name = "memory_write",
-                    description = "Atomically update persistent MEMORY.md. Store only durable cross-conversation facts, preferences, relationships, and ongoing project context; never store secrets, credentials, verification codes, or transient requests. Keep '# 核心记忆' concise, correct stale facts, and prefer replacing an existing section over blindly appending duplicates. Use the revision from the most recent memory_write or memory_get result, or the session memory snapshot if neither has run.",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "mode",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put(
-                                            "enum",
-                                            JSONArray()
-                                                .put("replace_range")
-                                                .put("append")
-                                                .put("clear"),
-                                        )
-                                        .put("description", "replace_range edits inclusive 1-based lines; append adds a distinct section; clear removes all memory."),
-                                )
-                                .put(
-                                    "revision",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("minLength", 64)
-                                        .put("maxLength", 64)
-                                        .put("description", "Exact SHA-256 revision from the most recent memory_write or memory_get result, or the session memory snapshot."),
-                                )
-                                .put(
-                                    "start_line",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", 1)
-                                        .put("description", "Required for replace_range; inclusive 1-based first line."),
-                                )
-                                .put(
-                                    "end_line",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", 1)
-                                        .put("description", "Required for replace_range; inclusive 1-based last line."),
-                                )
-                                .put(
-                                    "content",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("maxLength", AgentMemoryStore.MAX_WRITE_CONTENT_CHARS)
-                                        .put("description", "Replacement or appended Markdown, at most 3500 characters. Empty content deletes a replace_range."),
-                                ),
-                        )
-                        .put("required", JSONArray().put("mode").put("revision")),
-                ),
-            )
+
+    val names: Set<String> = setOf(
+        "memory_search",
+        "memory_add",
+        "memory_update",
+        "memory_forget",
+        "memory_confirm",
+    )
+
+    private val KIND_ENUM = JSONArray().apply {
+        MemoryKind.entries.forEach { put(it.wire) }
     }
+
+    private val SUBJECT_DESCRIPTION =
+        "受控词表：user / device / app:<名> / place:<地点> / topic:<主题> / person:<联系人>。" +
+            "跨主体的事实挂主主体，其余写进 content。"
+
+    fun appendTo(tools: JSONArray, writable: Boolean = true) {
+        tools.put(searchTool())
+        if (!writable) return
+        tools.put(addTool())
+        tools.put(updateTool())
+        tools.put(forgetTool())
+        tools.put(confirmTool())
+    }
+
+    private fun searchTool() = AgentToolSchema.function(
+        name = "memory_search",
+        description = "Search long-term memory by keyword. Returns entries with kind, confidence, source and validity. " +
+            "Call it when the user refers to something you should already know, or before answering questions about them.",
+        parameters = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("query", JSONObject().put("type", "string").put("maxLength", 200))
+                    .put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 50)),
+            )
+            .put("required", JSONArray().put("query")),
+    )
+
+    private fun addTool() = AgentToolSchema.function(
+        name = "memory_add",
+        description = "Store one durable fact about the user or their environment. " +
+            "Use fact only when the user stated it or a tool returned it; anything you inferred must use inference and stays provisional. " +
+            "Never store secrets, credentials, verification codes, or one-off requests.",
+        parameters = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("kind", JSONObject().put("type", "string").put("enum", KIND_ENUM).put("description", kindDoc()))
+                    .put("subject", JSONObject().put("type", "string").put("maxLength", 80).put("description", SUBJECT_DESCRIPTION))
+                    .put("content", JSONObject().put("type", "string").put("maxLength", 200).put("description", "一句话，陈述事实本身。"))
+                    .put(
+                        "confidence",
+                        JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1)
+                            .put("description", "可信度。inference 不得超过 0.5；fact/preference/constraint 不得超过 0.9，除非用户明说。"),
+                    ),
+            )
+            .put("required", JSONArray().put("kind").put("subject").put("content")),
+    )
+
+    private fun updateTool() = AgentToolSchema.function(
+        name = "memory_update",
+        description = "Correct an existing entry. Requires the revision you last saw; " +
+            "on conflict the tool returns the current entry and who changed it — you must not retry over a change the user made.",
+        parameters = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("id", JSONObject().put("type", "string"))
+                    .put("expected_revision", JSONObject().put("type", "integer").put("minimum", 0))
+                    .put("content", JSONObject().put("type", "string").put("maxLength", 200))
+                    .put("confidence", JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1)),
+            )
+            .put("required", JSONArray().put("id").put("expected_revision")),
+    )
+
+    private fun forgetTool() = AgentToolSchema.function(
+        name = "memory_forget",
+        description = "Delete a memory the user asked to remove. The content is cleared; " +
+            "the audit trail keeps only the event metadata, never the text.",
+        parameters = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("id", JSONObject().put("type", "string"))
+                    .put("reason", JSONObject().put("type", "string").put("maxLength", 120)),
+            )
+            .put("required", JSONArray().put("id").put("reason")),
+    )
+
+    private fun confirmTool() = AgentToolSchema.function(
+        name = "memory_confirm",
+        description = "Promote an inference to fact after the user confirmed it. " +
+            "Returns the entry unchanged if it is not an inference. Never call this on your own judgement.",
+        parameters = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject().put("id", JSONObject().put("type", "string")))
+            .put("required", JSONArray().put("id")),
+    )
+
+    private fun kindDoc(): String =
+        "fact=用户说过或工具返回的客观事实；preference=偏好；constraint=约束；" +
+            "authorization=授权范围；taboo=永远不要做或提；inference=你的推断或假设"
 }

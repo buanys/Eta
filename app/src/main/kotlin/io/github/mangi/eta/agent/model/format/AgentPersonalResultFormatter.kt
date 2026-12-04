@@ -28,6 +28,10 @@ internal object AgentPersonalResultFormatter {
                         AppStrings.get(R.string.trace_personal_arg_read_memory, "读取记忆")
                 }
             }
+            "memory_add" -> AppStrings.get(R.string.trace_personal_arg_append_memory, "写入记忆")
+            "memory_update" -> AppStrings.get(R.string.trace_personal_arg_update_memory, "更新记忆")
+            "memory_forget" -> AppStrings.get(R.string.trace_personal_arg_clear_memory, "删除记忆")
+            "memory_confirm" -> AppStrings.get(R.string.trace_personal_arg_update_memory, "确认记忆")
             "memory_write", "character_memory_write" -> {
                 when (args.optString("mode")) {
                     "append" -> if (isCharacter) {
@@ -55,6 +59,23 @@ internal object AgentPersonalResultFormatter {
         if (json.opt("ok") == false || json.optString("status") in setOf("unconfirmed", "failed")) return null
 
         when (toolName) {
+            "memory_search" -> {
+                val count = json.optInt("count", -1)
+                return if (count > 0) {
+                    AppStrings.get(R.string.trace_personal_arg_search_memory, "检索记忆") + " · $count"
+                } else {
+                    null
+                }
+            }
+            "memory_add" -> {
+                return if (json.optString("action") == "merged") {
+                    AppStrings.get(R.string.trace_personal_arg_update_memory, "已合并记忆")
+                } else {
+                    AppStrings.get(R.string.trace_personal_arg_append_memory, "已记住")
+                }
+            }
+            "memory_forget" -> return AppStrings.get(R.string.trace_personal_arg_clear_memory, "已删除记忆")
+            "memory_confirm" -> return AppStrings.get(R.string.trace_personal_arg_update_memory, "已确认为事实")
             "memory_get", "character_memory_get" -> return summarizeMemoryGet(toolName, json)
             "memory_write", "character_memory_write" -> return summarizeMemoryWrite(toolName, json)
             "read_sms_code" -> {

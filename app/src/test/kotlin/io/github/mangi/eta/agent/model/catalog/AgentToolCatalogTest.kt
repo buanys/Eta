@@ -169,21 +169,21 @@ class AgentToolCatalogTest {
             browserTools = false,
             memoryTools = false,
         ).toolNames()
-        assertFalse("memory_get" in disabled)
-        assertFalse("memory_write" in disabled)
+        assertFalse("memory_search" in disabled)
+        assertFalse("memory_add" in disabled)
 
         val enabled = AgentToolCatalog.build(
             terminalTools = false,
             browserTools = false,
             memoryTools = true,
         )
-        assertTrue("memory_get" in enabled.toolNames())
-        val write = enabled.function("memory_write")
-        val properties = write.getJSONObject("parameters").getJSONObject("properties")
-        assertEquals(3_500, properties.getJSONObject("content").getInt("maxLength"))
+        assertTrue("memory_search" in enabled.toolNames())
+        val add = enabled.function("memory_add")
+        val properties = add.getJSONObject("parameters").getJSONObject("properties")
+        assertEquals(200, properties.getJSONObject("content").getInt("maxLength"))
         assertEquals(
-            listOf("replace_range", "append", "clear"),
-            properties.getJSONObject("mode").getJSONArray("enum").stringValues(),
+            listOf("fact", "preference", "constraint", "authorization", "taboo", "inference"),
+            properties.getJSONObject("kind").getJSONArray("enum").stringValues(),
         )
     }
 

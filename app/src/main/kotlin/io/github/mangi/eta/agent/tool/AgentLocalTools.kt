@@ -47,7 +47,15 @@ import io.github.mangi.eta.core.AgentLogger
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
 import io.github.mangi.eta.agent.runtime.AgentRunProfile
+import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
+import io.github.mangi.eta.data.model.MemoryDraft
+import io.github.mangi.eta.data.model.MemoryKind
+import io.github.mangi.eta.data.model.MemorySource
+import io.github.mangi.eta.data.model.MemoryUpdateResult
+import io.github.mangi.eta.data.model.MemoryWriteResult
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.MemoryRepository
+import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
@@ -57,6 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONException
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal class AgentLocalTools(
@@ -316,8 +325,7 @@ internal class AgentLocalTools(
                     },
                 )
                 in AgentFileToolCatalog.names -> textResult(terminalTool { terminalController.fileTool(toolCall.name, args) })
-                "memory_get" -> textResult(memoryGet(args))
-                "memory_write" -> textResult(memoryWrite(args))
+                in AgentMemoryToolCatalog.names -> textResult(memoryTool(toolCall.name, args))
                 "skills_list" -> textResult(skillTools.list(args))
                 "skills_read" -> textResult(skillTools.read(args))
                 "skills_read_resource" -> textResult(skillTools.readResource(args))
@@ -404,7 +412,7 @@ internal class AgentLocalTools(
     }
 
     private fun memoryToolPermissionError(toolName: String): AgentModelClient.ToolResult? {
-        if (toolName == "memory_write" && !memoryWritable) {
+        if (toolName in MEMORY_WRITE_TOOL_NAMES && !memoryWritable) {
             return AgentModelClient.ToolResult(
                 content = errorResult("REAL_MEMORY_READ_ONLY", "角色会话的现实记忆只读；剧情请使用角色记忆工具"),
                 sensitive = true,
@@ -417,69 +425,109 @@ internal class AgentLocalTools(
         )
     }
 
-    private fun memoryGet(args: JSONObject): String = try {
-        val query = args.optString("query").takeIf(String::isNotBlank)
-        val startLine = args.optInt("start_line", 1)
-        val maxChars = args.optInt("max_chars", 12_000)
-        val result = if (memoryScope == AgentRunProfile.ASSISTANT.memoryScope) {
-            AssistantMemoryRepository.read(context, query, startLine, maxChars)
-        } else {
-            AgentMemoryRepository.read(query = query, startLine = startLine, maxChars = maxChars)
+    /**
+     * 记忆工具统一入口。
+     *
+     * 底层是条目化的 [MemoryRepository]（独立 memory.db），scope 在构造时绑定，
+     * 调用方无法漏传。`execute()` 不是 suspend，这里用 runBlocking 包一层——
+     * 单次本地查询，开销可忽略。
+     *
+     * source 的判定：模型的推断只能落 inference（上限 0.5）；其余 kind 视为
+     * 用户在转述自己的事实，标 user、置信度封顶 0.9。这样模型无法把自己的
+     * 猜测写成不可动摇的事实——那条路只留给用户确认。
+     */
+    private fun memoryTool(name: String, args: JSONObject): String = runBlocking {
+        val repository = MemoryRepository.forScope(context, memoryScope)
+        try {
+            when (name) {
+                "memory_search" -> {
+                    val query = args.optString("query").trim()
+                    if (query.isEmpty()) return@runBlocking errorResult("MEMORY_EMPTY_QUERY", "query 不能为空")
+                    val entries = repository.search(query, args.optInt("limit", 20))
+                    JSONObject()
+                        .put("ok", true)
+                        .put("count", entries.size)
+                        .put("entries", JSONArray().apply { entries.forEach { put(it.toToolJson()) } })
+                        .toString()
+                }
+                "memory_add" -> {
+                    val kind = MemoryKind.fromWire(args.optString("kind"))
+                    val source = if (kind == MemoryKind.INFERENCE) MemorySource.MODEL else MemorySource.USER
+                    val confidence = args.optDouble("confidence", defaultConfidence(kind))
+                        .takeIf { !it.isNaN() } ?: defaultConfidence(kind)
+                    val result = repository.add(
+                        MemoryDraft(
+                            kind = kind,
+                            subject = args.optString("subject").trim(),
+                            content = args.optString("content").trim(),
+                            confidence = confidence,
+                            source = source,
+                            evidenceId = null,
+                        ),
+                    )
+                    when (result) {
+                        is MemoryWriteResult.Added -> JSONObject()
+                            .put("ok", true).put("action", "added").put("entry", result.entry.toToolJson()).toString()
+                        is MemoryWriteResult.Updated -> JSONObject()
+                            .put("ok", true).put("action", "merged").put("entry", result.entry.toToolJson()).toString()
+                        is MemoryWriteResult.Rejected ->
+                            errorResult("MEMORY_REJECTED", result.reason)
+                    }
+                }
+                "memory_update" -> {
+                    val result = repository.update(
+                        id = args.optString("id"),
+                        expectedRevision = args.optLong("expected_revision", -1),
+                        content = args.optString("content").takeIf { it.isNotBlank() },
+                        confidence = args.optDouble("confidence", Double.NaN).takeIf { !it.isNaN() },
+                        actor = MemorySource.MODEL,
+                    )
+                    when (result) {
+                        is MemoryUpdateResult.Ok -> JSONObject()
+                            .put("ok", true).put("entry", result.entry.toToolJson()).toString()
+                        is MemoryUpdateResult.Conflict -> JSONObject()
+                            .put("ok", false)
+                            .put("code", "MEMORY_CONFLICT")
+                            .put("last_actor", result.lastActor)
+                            .put(
+                                "message",
+                                if (result.lastActor == MemorySource.USER.wire) {
+                                    "用户手动改过这条记忆，不要重试覆盖"
+                                } else {
+                                    "已被其他运行修改，可重新读取后再改一次"
+                                },
+                            )
+                            .put("current", result.current.toToolJson())
+                            .toString()
+                        is MemoryUpdateResult.Missing ->
+                            errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
+                    }
+                }
+                "memory_forget" -> {
+                    repository.forget(args.optString("id"), args.optString("reason", "用户要求删除"))
+                    JSONObject().put("ok", true).toString()
+                }
+                "memory_confirm" -> {
+                    when (val result = repository.confirm(args.optString("id"))) {
+                        is MemoryUpdateResult.Ok -> JSONObject()
+                            .put("ok", true).put("entry", result.entry.toToolJson()).toString()
+                        is MemoryUpdateResult.Missing ->
+                            errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
+                        is MemoryUpdateResult.Conflict ->
+                            errorResult("MEMORY_CONFLICT", "记忆已被修改，请重新读取")
+                    }
+                }
+                else -> errorResult("UNKNOWN_TOOL", "未知记忆工具：$name")
+            }
+        } catch (failure: Exception) {
+            errorResult("MEMORY_FAILED", "记忆操作失败：${failure.javaClass.simpleName}")
         }
-        JSONObject()
-            .put("ok", true)
-            .put("revision", result.snapshot.revision)
-            .put("bytes", result.snapshot.byteSize)
-            .put("line_count", result.snapshot.lineCount)
-            .put("start_line", result.startLine ?: JSONObject.NULL)
-            .put("end_line", result.endLine ?: JSONObject.NULL)
-            .put("matched_lines", result.matchedLines)
-            .put("has_more", result.hasMore)
-            .put("content", result.content)
-            .toString()
-    } catch (failure: AgentMemoryException) {
-        errorResult(failure.code, failure.message ?: "记忆读取失败")
     }
 
-    private fun memoryWrite(args: JSONObject): String = try {
-        val revision = args.getString("revision")
-        val mutation = when (args.getString("mode")) {
-            "replace_range" -> AgentMemoryMutation.ReplaceRange(
-                revision = revision,
-                startLine = args.getInt("start_line"),
-                endLine = args.getInt("end_line"),
-                content = args.requiredText("content"),
-            )
-            "append" -> AgentMemoryMutation.Append(
-                revision = revision,
-                content = args.requiredText("content"),
-            )
-            "clear" -> AgentMemoryMutation.Clear(revision)
-            else -> error("不支持的记忆写入模式")
-        }
-        val writeResult = if (memoryScope == AgentRunProfile.ASSISTANT.memoryScope) {
-            AssistantMemoryRepository.mutate(context, mutation)
-        } else {
-            AgentMemoryRepository.mutate(mutation)
-        }
-        when (val result = writeResult) {
-            is AgentMemoryWriteResult.Success -> JSONObject()
-                .put("ok", true)
-                .put("revision", result.snapshot.revision)
-                .put("bytes", result.snapshot.byteSize)
-                .put("line_count", result.snapshot.lineCount)
-                .toString()
-            is AgentMemoryWriteResult.Conflict -> JSONObject()
-                .put("ok", false)
-                .put("code", "MEMORY_CONFLICT")
-                .put("message", "记忆已发生变化，请先调用 memory_get 获取最新内容")
-                .put("revision", result.snapshot.revision)
-                .put("bytes", result.snapshot.byteSize)
-                .put("line_count", result.snapshot.lineCount)
-                .toString()
-        }
-    } catch (failure: AgentMemoryException) {
-        errorResult(failure.code, failure.message ?: "记忆写入失败")
+    private fun defaultConfidence(kind: MemoryKind): Double = when (kind) {
+        MemoryKind.INFERENCE -> 0.4
+        MemoryKind.TABOO, MemoryKind.AUTHORIZATION -> 1.0
+        else -> 0.8
     }
 
     private fun browserUse(args: JSONObject, toolCallId: String): AgentModelClient.ToolResult {
@@ -603,6 +651,20 @@ internal class AgentLocalTools(
         val DEVICE_TOOL_NAMES =
             DEVICE_DIRECT_TOOL_NAMES + DEVICE_SENSITIVE_READ_TOOL_NAMES +
                 DEVICE_SENSITIVE_ACTION_TOOL_NAMES
-        val MEMORY_TOOL_NAMES = setOf("memory_get", "memory_write")
+        val MEMORY_TOOL_NAMES = AgentMemoryToolCatalog.names
+        val MEMORY_WRITE_TOOL_NAMES = setOf("memory_add", "memory_update", "memory_forget", "memory_confirm")
     }
 }
+
+/** 记忆条目对模型暴露的字段。不给 payload，那是我方内部结构。 */
+private fun io.github.mangi.eta.data.model.MemoryEntry.toToolJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("kind", kind.wire)
+    .put("subject", subject)
+    .put("content", content)
+    .put("confidence", confidence)
+    .put("source", source.wire)
+    .put("status", status)
+    .put("revision", revision)
+    .put("valid_to", validTo ?: JSONObject.NULL)
+    .put("superseded_by", supersededBy ?: JSONObject.NULL)

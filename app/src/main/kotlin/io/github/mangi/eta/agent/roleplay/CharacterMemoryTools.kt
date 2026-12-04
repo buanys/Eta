@@ -1,7 +1,7 @@
 package io.github.mangi.eta.agent.roleplay
 
 import android.content.Context
-import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
@@ -76,21 +76,44 @@ internal class CharacterMemoryTools(
         val NAMES = setOf(GET, WRITE)
 
         fun appendSchemas(tools: JSONArray) {
-            val schemas = JSONArray().also { AgentMemoryToolCatalog.appendTo(it) }
-            for (index in 0 until schemas.length()) {
-                val schema = schemas.getJSONObject(index)
-                val function = schema.getJSONObject("function")
-                val read = function.getString("name") == "memory_get"
-                function.put("name", if (read) GET else WRITE)
-                function.put("description", if (read) {
-                    "Read this character's persistent story memory. It contains fictional events, relationships, and scene continuity shared by this character's conversations. Use query or bounded pages. This does not read the user's real-world MEMORY.md."
-                } else {
-                    "Atomically update this character's persistent story memory with fictional events, relationships, and scene continuity. Keep '# 核心记忆' concise and update stale facts instead of duplicating them. Never put story facts in real-world MEMORY.md or treat fictional actions as completed device operations. Use the revision from character_memory_get or the run-start character memory."
-                })
-                if (!read) function.getJSONObject("parameters").getJSONObject("properties")
-                    .getJSONObject("revision").put("description", "Exact SHA-256 revision from character_memory_get or the run-start character memory.")
-                tools.put(schema)
-            }
+            tools.put(
+                AgentToolSchema.function(
+                    name = GET,
+                    description = "Read this character's persistent story memory. It contains fictional events, " +
+                        "relationships, and scene continuity shared by this character's conversations. " +
+                        "Use query or bounded pages. This does not read the user's real-world MEMORY.md.",
+                    parameters = JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("query", JSONObject().put("type", "string"))
+                                .put("start_line", JSONObject().put("type", "integer").put("minimum", 1))
+                                .put("max_chars", JSONObject().put("type", "integer").put("minimum", 1000).put("maximum", 20000)),
+                        ),
+                ),
+            )
+            tools.put(
+                AgentToolSchema.function(
+                    name = WRITE,
+                    description = "Atomically update this character's persistent story memory with fictional events, " +
+                        "relationships, and scene continuity. Keep '# 核心记忆' concise and update stale facts " +
+                        "instead of duplicating them. Never put story facts in real-world memory or treat fictional " +
+                        "actions as completed device operations.",
+                    parameters = JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("revision", JSONObject().put("type", "string").put("description", "Exact SHA-256 revision from character_memory_get or the run-start character memory."))
+                                .put("mode", JSONObject().put("type", "string").put("enum", JSONArray().put("replace_range").put("append").put("clear")))
+                                .put("start_line", JSONObject().put("type", "integer").put("minimum", 1))
+                                .put("end_line", JSONObject().put("type", "integer").put("minimum", 1))
+                                .put("content", JSONObject().put("type", "string")),
+                        )
+                        .put("required", JSONArray().put("revision").put("mode")),
+                ),
+            )
         }
     }
 }

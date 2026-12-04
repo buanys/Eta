@@ -56,8 +56,8 @@ class AgentRoleplayRuntimeTest {
                 request.tools.getJSONObject(it).getJSONObject("function").getString("name")
             }
             assertTrue("observe_screen" in names)
-            assertTrue("memory_get" in names)
-            assertFalse("memory_write" in names)
+            assertTrue("memory_search" in names)
+            assertFalse("memory_add" in names)
             assertTrue(CharacterMemoryTools.WRITE in names)
             reply("我们走吧。")
         }
