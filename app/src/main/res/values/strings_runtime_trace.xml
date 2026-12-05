@@ -49,6 +49,12 @@
     <string name="trace_arg_terminal_async">Background</string>
     <string name="trace_arg_read_history">Read conversation history</string>
     <string name="trace_arg_memory_fallback">Memory</string>
+    <string name="trace_arg_memory_search">Search memory</string>
+    <string name="trace_arg_memory_add">Add memory</string>
+    <string name="trace_arg_memory_update">Update memory</string>
+    <string name="trace_arg_memory_forget">Delete memory</string>
+    <string name="trace_arg_memory_confirm">Confirm memory</string>
+    <string name="trace_arg_memory_no_query">no keyword</string>
     <string name="trace_arg_skills_list">List skills</string>
     <string name="trace_arg_skills_read">Read skill</string>
     <string name="trace_arg_skills_read_resource">Read skill resource</string>

@@ -41,13 +41,19 @@ internal object AgentMemoryToolCatalog {
     private fun searchTool() = AgentToolSchema.function(
         name = "memory_search",
         description = "Search long-term memory by keyword. Returns entries with kind, confidence, source and validity. " +
-            "Call it when the user refers to something you should already know, or before answering questions about them.",
+            "Call it when the user refers to something you should already know, or before answering questions about them. " +
+            "query is required and takes a concrete word from the user's own phrasing — an empty query is rejected and costs a round. " +
+            "Search first whenever you need an entry id for update, forget or supersedes.",
         parameters = JSONObject()
             .put("type", "object")
             .put(
                 "properties",
                 JSONObject()
-                    .put("query", JSONObject().put("type", "string").put("maxLength", 200))
+                    .put(
+                        "query",
+                        JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 200)
+                            .put("description", "关键词，必填。「生日」比「关于他的信息」更容易命中，不要传空字符串。"),
+                    )
                     .put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 50))
                     .put(
                         "kind",
@@ -102,7 +108,7 @@ internal object AgentMemoryToolCatalog {
                     .put(
                         "pinned",
                         JSONObject().put("type", "boolean")
-                            .put("description", "仅当用户明确要求长期保留时传 true。锁定后不会被衰减、归档或被你自己改掉。"),
+                            .put("description", "仅当用户明确要求长期保留时传 true。锁定后不会被衰减、归档，也不能再被你改——只有用户能在记忆页改。"),
                     )
                     .put(
                         "from_tool",
@@ -116,7 +122,9 @@ internal object AgentMemoryToolCatalog {
     private fun updateTool() = AgentToolSchema.function(
         name = "memory_update",
         description = "Correct an existing entry. Requires the revision you last saw; " +
-            "on conflict the tool returns the current entry and who changed it — you must not retry over a change the user made.",
+            "on conflict the tool returns the current entry and who changed it — you must not retry over a change the user made. " +
+            "An entry the user pinned cannot be changed from here at all: the call returns MEMORY_LOCKED and only the user can " +
+            "edit it in the memory screen, so never tell the user you can change a pinned entry for them.",
         parameters = JSONObject()
             .put("type", "object")
             .put(
@@ -134,7 +142,8 @@ internal object AgentMemoryToolCatalog {
     private fun forgetTool() = AgentToolSchema.function(
         name = "memory_forget",
         description = "Delete a memory the user asked to remove. The content is cleared; " +
-            "the audit trail keeps only the event metadata, never the text.",
+            "the audit trail keeps only the event metadata, never the text. " +
+            "A pinned entry is refused with MEMORY_LOCKED — tell the user to delete it in the memory screen instead.",
         parameters = JSONObject()
             .put("type", "object")
             .put(

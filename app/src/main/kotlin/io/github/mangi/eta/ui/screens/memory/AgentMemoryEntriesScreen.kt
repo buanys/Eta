@@ -155,7 +155,7 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                         DetailLine(stringResource(R.string.memory_confidence), formatConfidence(current.second.confidence))
                         DetailLine("importance", formatConfidence(current.second.importance))
                         DetailLine(stringResource(R.string.memory_revision), current.second.revision.toString())
-                        DetailLine(stringResource(R.string.memory_status), current.second.status)
+                        DetailLine(stringResource(R.string.memory_status), stringResource(statusLabel(current.second.status)))
                         if (current.second.validTo != null) {
                             DetailLine("valid_to", formatTime(current.second.validTo))
                         }
@@ -461,6 +461,8 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
 @Composable
 private fun MemoryRow(scopeName: String, entry: MemoryEntry, onClick: () -> Unit) {
     val scheme = MiuixTheme.colorScheme
+    val active = entry.status == MemoryEntry.STATUS_ACTIVE
+    val statusText = if (active) null else stringResource(statusLabel(entry.status))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -468,17 +470,23 @@ private fun MemoryRow(scopeName: String, entry: MemoryEntry, onClick: () -> Unit
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(7.dp).background(kindColor(entry.kind, scheme.primary, scheme.error), CircleShape))
+        Box(
+            Modifier.size(7.dp).background(
+                if (active) kindColor(entry.kind, scheme.primary, scheme.error)
+                else scheme.onSurfaceVariantSummary.copy(alpha = 0.35f),
+                CircleShape,
+            )
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = entry.content.ifBlank { "（已归档，正文已清空）" },
                 style = MiuixTheme.textStyles.body2,
-                color = if (entry.status == MemoryEntry.STATUS_ACTIVE) scheme.onSurface
-                else scheme.onSurfaceVariantSummary,
+                color = if (active) scheme.onSurface else scheme.onSurfaceVariantSummary,
             )
             Text(
                 text = buildString {
+                    if (statusText != null) append(statusText).append(" · ")
                     append(kindLabel(entry.kind))
                     append(" · ").append(formatConfidence(entry.confidence))
                     append(" · ").append(formatTime(entry.createdAt))
@@ -518,8 +526,14 @@ private fun scopeLabel(scope: String): Int = when (scope) {
 
 private fun scopeShort(scope: String): String = if (scope == SCOPE_ASSISTANT) "助手" else "应用"
 
-private fun kindLabel(kind: MemoryKind): String = when (kind) {
-    MemoryKind.FACT -> "事实"
+private fun statusLabel(status: String): Int = when (status) {
+    MemoryEntry.STATUS_SUPERSEDED -> R.string.memory_status_superseded
+    MemoryEntry.STATUS_ARCHIVED -> R.string.memory_status_archived
+    MemoryEntry.STATUS_DELETED -> R.string.memory_status_deleted
+    else -> R.string.memory_status_active
+}
+
+private fun kindLabel(kind: MemoryKind): String = when (kind) {    MemoryKind.FACT -> "事实"
     MemoryKind.PREFERENCE -> "偏好"
     MemoryKind.CONSTRAINT -> "约束"
     MemoryKind.AUTHORIZATION -> "授权"

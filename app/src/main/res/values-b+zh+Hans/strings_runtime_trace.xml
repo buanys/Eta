@@ -49,6 +49,12 @@
     <string name="trace_arg_terminal_async">后台</string>
     <string name="trace_arg_read_history">读取当前会话历史</string>
     <string name="trace_arg_memory_fallback">记忆</string>
+    <string name="trace_arg_memory_search">检索记忆</string>
+    <string name="trace_arg_memory_add">追加记忆</string>
+    <string name="trace_arg_memory_update">修改记忆</string>
+    <string name="trace_arg_memory_forget">删除记忆</string>
+    <string name="trace_arg_memory_confirm">确认记忆</string>
+    <string name="trace_arg_memory_no_query">未给关键词</string>
     <string name="trace_arg_skills_list">查看技能列表</string>
     <string name="trace_arg_skills_read">读取技能</string>
     <string name="trace_arg_skills_read_resource">读取技能资源</string>

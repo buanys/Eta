@@ -49,6 +49,12 @@
     <string name="trace_arg_terminal_async">背景</string>
     <string name="trace_arg_read_history">讀取目前對話記錄</string>
     <string name="trace_arg_memory_fallback">記憶</string>
+    <string name="trace_arg_memory_search">檢索記憶</string>
+    <string name="trace_arg_memory_add">追加記憶</string>
+    <string name="trace_arg_memory_update">修改記憶</string>
+    <string name="trace_arg_memory_forget">刪除記憶</string>
+    <string name="trace_arg_memory_confirm">確認記憶</string>
+    <string name="trace_arg_memory_no_query">未給關鍵詞</string>
     <string name="trace_arg_skills_list">檢視技能列表</string>
     <string name="trace_arg_skills_read">讀取技能</string>
     <string name="trace_arg_skills_read_resource">讀取技能資源</string>

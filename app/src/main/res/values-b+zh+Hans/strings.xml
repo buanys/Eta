@@ -1618,4 +1618,8 @@
   <string name="memory_source_import">导入</string>
   <string name="memory_source_model">模型</string>
   <string name="memory_source_tool">工具</string>
+  <string name="memory_status_active">有效</string>
+  <string name="memory_status_superseded">已失效</string>
+  <string name="memory_status_archived">已归档</string>
+  <string name="memory_status_deleted">已删除</string>
 </resources>

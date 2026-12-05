@@ -13,6 +13,7 @@ import java.util.Locale
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -106,6 +107,8 @@ internal class AgentTraceFormatter {
             "memory_get", "character_memory_get", "memory_write", "character_memory_write" ->
                 AgentPersonalResultFormatter.summarizeArguments(toolCall.name, toolCall.argumentsJson)
                     ?: AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
+            in AgentMemoryToolCatalog.names ->
+                summarizeMemoryArguments(toolCall.name, toolCall.argumentsJson)
             "skills_list" -> AppStrings.get(R.string.trace_arg_skills_list, "查看技能列表")
             "skills_read" -> AppStrings.get(R.string.trace_arg_skills_read, "读取技能")
             "skills_read_resource" -> AppStrings.get(R.string.trace_arg_skills_read_resource, "读取技能资源")
@@ -289,6 +292,42 @@ internal class AgentTraceFormatter {
             )
             if (query.isNotBlank()) "$label · $query" else label
         }.getOrDefault(label)
+
+    /**
+     * 记忆工具的参数直接决定写进库里的内容，摘要必须显示模型实际传了什么。
+     * 空关键词不再显示成「暂无内容」——那会让人以为工具没被调用，或者以为它自动补了词。
+     */
+    private fun summarizeMemoryArguments(name: String, argumentsJson: String): String {
+        val fallback = AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
+        return runCatching {
+            val args = JSONObject(argumentsJson)
+            when (name) {
+                "memory_search" -> {
+                    val label = AppStrings.get(R.string.trace_arg_memory_search, "检索记忆")
+                    val query = sanitizeSummaryValue(args.optString("query"), MAX_QUERY_SUMMARY_CHARS)
+                    if (query.isBlank()) {
+                        "$label · ${AppStrings.get(R.string.trace_arg_memory_no_query, "未给关键词")}"
+                    } else {
+                        "$label · $query"
+                    }
+                }
+                "memory_add" -> {
+                    val label = AppStrings.get(R.string.trace_arg_memory_add, "追加记忆")
+                    val content = sanitizeSummaryValue(args.optString("content"), MAX_QUERY_SUMMARY_CHARS)
+                    if (content.isBlank()) label else "$label · $content"
+                }
+                else -> {
+                    val label = when (name) {
+                        "memory_update" -> AppStrings.get(R.string.trace_arg_memory_update, "修改记忆")
+                        "memory_forget" -> AppStrings.get(R.string.trace_arg_memory_forget, "删除记忆")
+                        else -> AppStrings.get(R.string.trace_arg_memory_confirm, "确认记忆")
+                    }
+                    val id = args.optString("id").trim()
+                    if (id.length < 8) label else "$label · #${id.take(8)}"
+                }
+            }
+        }.getOrDefault(fallback)
+    }
 
     private fun summarizePointArguments(label: String, argumentsJson: String): String =
         runCatching {
