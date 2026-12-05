@@ -48,7 +48,13 @@ internal object AgentMemoryToolCatalog {
                 "properties",
                 JSONObject()
                     .put("query", JSONObject().put("type", "string").put("maxLength", 200))
-                    .put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 50)),
+                    .put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 50))
+                    .put(
+                        "kind",
+                        JSONObject().put("type", "string").put("enum", KIND_ENUM)
+                            .put("description", "只看某一类记忆，例如查清有哪些禁忌。"),
+                    )
+                    .put("subject", JSONObject().put("type", "string").put("maxLength", 80).put("description", SUBJECT_DESCRIPTION)),
             )
             .put("required", JSONArray().put("query")),
     )
@@ -57,7 +63,8 @@ internal object AgentMemoryToolCatalog {
         name = "memory_add",
         description = "Store one durable fact about the user or their environment. " +
             "Use fact only when the user stated it or a tool returned it; anything you inferred must use inference and stays provisional. " +
-            "Never store secrets, credentials, verification codes, or one-off requests.",
+            "Never store secrets, credentials, verification codes, or one-off requests. " +
+            "If the new fact makes an existing entry no longer true, pass its id in supersedes; otherwise entries simply coexist.",
         parameters = JSONObject()
             .put("type", "object")
             .put(
@@ -70,6 +77,37 @@ internal object AgentMemoryToolCatalog {
                         "confidence",
                         JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1)
                             .put("description", "可信度。inference 不得超过 0.5；fact/preference/constraint 不得超过 0.9，除非用户明说。"),
+                    )
+                    .put(
+                        "supersedes",
+                        JSONObject().put("type", "array")
+                            .put("items", JSONObject().put("type", "string"))
+                            .put("maxItems", 5)
+                            .put(
+                                "description",
+                                "要顶掉的旧条目 id。只有新内容让旧条目不再成立时才传——" +
+                                    "「住成都」和「用小米手机」可以并存。不传就是并存。",
+                            ),
+                    )
+                    .put(
+                        "importance",
+                        JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1)
+                            .put("description", "这条要不要紧，与可信度分开。不传按类型取默认：授权/禁忌 1.0、约束 0.8、事实/偏好 0.7、推断 0.4。"),
+                    )
+                    .put(
+                        "expires_at",
+                        JSONObject().put("type", "integer")
+                            .put("description", "毫秒时间戳。有时间性的事实（会议、临时安排）到期后不再注入。推断不传时自动 30 天后过期。"),
+                    )
+                    .put(
+                        "pinned",
+                        JSONObject().put("type", "boolean")
+                            .put("description", "仅当用户明确要求长期保留时传 true。锁定后不会被衰减、归档或被你自己改掉。"),
+                    )
+                    .put(
+                        "from_tool",
+                        JSONObject().put("type", "boolean")
+                            .put("description", "这条事实是工具返回的（不是用户说的）时传 true，来源会记为 tool 而不是 user。"),
                     ),
             )
             .put("required", JSONArray().put("kind").put("subject").put("content")),
@@ -87,7 +125,8 @@ internal object AgentMemoryToolCatalog {
                     .put("id", JSONObject().put("type", "string"))
                     .put("expected_revision", JSONObject().put("type", "integer").put("minimum", 0))
                     .put("content", JSONObject().put("type", "string").put("maxLength", 200))
-                    .put("confidence", JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1)),
+                    .put("confidence", JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1))
+                    .put("importance", JSONObject().put("type", "number").put("minimum", 0).put("maximum", 1)),
             )
             .put("required", JSONArray().put("id").put("expected_revision")),
     )

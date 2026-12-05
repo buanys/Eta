@@ -7,7 +7,6 @@ import io.github.mangi.eta.data.model.MemorySource
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.MemoryRepository
-import java.io.File
 
 /**
  * 把 Markdown 记忆一次性导入条目库。
@@ -27,18 +26,24 @@ internal object MemoryMigration {
     suspend fun migrateIfNeeded(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(KEY_DONE, false)) return
-        runCatching {
+        // 任一作用域失败都不写完成标记：下次启动会重试。
+        // 反过来说，把失败记成完成就是静默丢记忆——那是最不该犯的错。
+        val mainOk = runCatching {
             migrateScope(context, SCOPE_MAIN, AgentMemoryRepository.snapshot().content)
+        }.isSuccess
+        val assistantOk = runCatching {
             migrateScope(
                 context,
                 SCOPE_ASSISTANT,
                 AssistantMemoryRepository.snapshot(context).content,
             )
-            roleplayMarkdown(context).forEach { (scope, content) ->
-                migrateScope(context, scope, content)
-            }
+        }.isSuccess
+        // 角色记忆不导：它有自己的写入 API（CharacterMemoryTools）和页面，
+        // 至今仍写 Markdown。导进来会变成一份没人读、还会持续过期的副本——
+        // 那正是模型里明确拒绝的「双写」。等角色线真正接入条目库时再单独迁。
+        if (mainOk && assistantOk) {
+            prefs.edit().putBoolean(KEY_DONE, true).apply()
         }
-        prefs.edit().putBoolean(KEY_DONE, true).apply()
     }
 
     private suspend fun migrateScope(context: Context, scope: String, markdown: String) {
@@ -67,18 +72,6 @@ internal object MemoryMigration {
             .map { it.removePrefix("- ").trim() }
             .filter { it.isNotEmpty() }
             .toList()
-
-    /** 角色记忆按目录枚举：`files/roleplay/<id>/memory/MEMORY.md`。 */
-    private fun roleplayMarkdown(context: Context): List<Pair<String, String>> {
-        val root = File(context.applicationContext.filesDir, "roleplay")
-        val dirs = root.listFiles { file -> file.isDirectory } ?: return emptyList()
-        return dirs.mapNotNull { dir ->
-            val file = File(dir, "memory/MEMORY.md")
-            if (!file.isFile) return@mapNotNull null
-            val text = runCatching { file.readText() }.getOrNull() ?: return@mapNotNull null
-            "roleplay:${dir.name}" to text
-        }
-    }
 
     private const val SCOPE_MAIN = "main"
     private const val SCOPE_ASSISTANT = "assistant"

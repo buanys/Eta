@@ -15,6 +15,7 @@ import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.core.trace.TraceSinks
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.agent.memory.MemoryMaintenance
 import io.github.mangi.eta.agent.memory.MemoryMigration
 import io.github.mangi.eta.data.db.MemoryDatabase
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
@@ -67,6 +68,8 @@ internal class AppContainer(
         // Markdown 记忆一次性导入条目库；放后台线程，不阻塞启动。
         CoroutineScope(Dispatchers.IO).launch {
             MemoryMigration.migrateIfNeeded(appContext)
+            // 归档：失效超期的清理一次，别留一堆已经不成立的条目占着 active。
+            MemoryMaintenance.run(appContext)
         }
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)

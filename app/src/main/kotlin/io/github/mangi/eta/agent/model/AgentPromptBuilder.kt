@@ -215,7 +215,6 @@ internal object AgentPromptBuilder {
             }
             // 快照在会话内保持不变，以免记忆写入后系统提示变化导致历史缓存失效。
             appendLine("以下为本会话开始时的记忆快照；后续以 memory_search 或 memory_add 返回的内容为准。")
-            appendLine("revision=${context.revision} | bytes=${context.byteSize} | core_budget_chars=${context.coreBudgetChars}")
             if (context.coreContent.isNotBlank()) {
                 appendLine()
                 appendLine("<memory_core>")

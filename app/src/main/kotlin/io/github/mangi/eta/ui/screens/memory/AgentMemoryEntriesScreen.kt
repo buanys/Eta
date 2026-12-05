@@ -33,6 +33,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.db.MemoryAuditEntity
+import io.github.mangi.eta.data.model.MemoryDiagnostics
 import io.github.mangi.eta.data.model.MemoryEntry
 import io.github.mangi.eta.data.model.MemoryKind
 import io.github.mangi.eta.data.model.MemorySource
@@ -65,16 +66,31 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
     var selected by remember { mutableStateOf<Pair<String, MemoryEntry>?>(null) }
     var audit by remember { mutableStateOf<List<MemoryAuditEntity>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var diagnostics by remember { mutableStateOf<MemoryDiagnostics?>(null) }
 
     suspend fun reload() {
-        val loaded = SCOPE_ORDER.filter { scopeFilter == SCOPE_ALL || it == scopeFilter }
+        val scopes = SCOPE_ORDER.filter { scopeFilter == SCOPE_ALL || it == scopeFilter }
+        val loaded = scopes
             .flatMap { scopeName ->
                 withContext(Dispatchers.IO) {
                     MemoryRepository.forScope(context, scopeName).entries(200)
                 }.map { scopeName to it }
             }
             .sortedByDescending { it.second.createdAt }
+        // 体检行：一眼看出迁移跑没跑通、检索索引有没有掉行。
+        val perScope = scopes.map { scopeName ->
+            withContext(Dispatchers.IO) {
+                MemoryRepository.forScope(context, scopeName).diagnostics()
+            }
+        }
         entries = loaded
+        diagnostics = MemoryDiagnostics(
+            active = perScope.sumOf { it.active },
+            superseded = perScope.sumOf { it.superseded },
+            archived = perScope.sumOf { it.archived },
+            // FTS 是整表统计，取一份就够
+            ftsRows = perScope.firstOrNull()?.ftsRows ?: -1,
+        )
         loading = false
     }
 
@@ -137,11 +153,17 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                         DetailLine(stringResource(R.string.memory_source), sourceLabel(current.second.source))
                         DetailLine("subject", current.second.subject)
                         DetailLine(stringResource(R.string.memory_confidence), formatConfidence(current.second.confidence))
+                        DetailLine("importance", formatConfidence(current.second.importance))
                         DetailLine(stringResource(R.string.memory_revision), current.second.revision.toString())
                         DetailLine(stringResource(R.string.memory_status), current.second.status)
                         if (current.second.validTo != null) {
                             DetailLine("valid_to", formatTime(current.second.validTo))
                         }
+                        current.second.expiresAt?.let { expiresAt ->
+                            val expired = expiresAt <= System.currentTimeMillis()
+                            DetailLine("expires_at", formatTime(expiresAt) + if (expired) "（已过期）" else "")
+                        }
+                        if (current.second.pinned != 0) DetailLine("pinned", "已锁定")
                         DetailLine(
                             stringResource(R.string.memory_evidence),
                             current.second.evidenceId
@@ -182,6 +204,55 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            item(key = "memory_pin") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                scope.launch {
+                                    val target = current.second
+                                    val result = withContext(Dispatchers.IO) {
+                                        MemoryRepository.forScope(context, current.first).update(
+                                            id = target.id,
+                                            expectedRevision = target.revision,
+                                            pinned = target.pinned == 0,
+                                            actor = MemorySource.USER,
+                                        )
+                                    }
+                                    when (result) {
+                                        is MemoryUpdateResult.Ok -> {
+                                            selected = current.first to result.entry
+                                            reload()
+                                        }
+                                        is MemoryUpdateResult.Conflict -> {
+                                            notice = context.getString(R.string.memory_conflict)
+                                            selected = current.first to result.current
+                                        }
+                                        is MemoryUpdateResult.Missing -> {
+                                            notice = context.getString(R.string.memory_missing)
+                                            selected = null
+                                            reload()
+                                        }
+                                        // 页面以 user 身份写入，锁不会拦住它。
+                                        is MemoryUpdateResult.Locked -> Unit
+                                    }
+                                }
+                            }
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            text = if (current.second.pinned != 0) "解除锁定" else "锁定这条记忆",
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                    }
+                }
+            }
             item(key = "memory_save") {
                 Card(
                     modifier = Modifier
@@ -217,6 +288,11 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                                             selected = null
                                             reload()
                                         }
+                                        is MemoryUpdateResult.Locked -> {
+                                            // 页面以 user 身份写入，锁不会拦住它；仍然刷新为最新内容。
+                                            selected = current.first to result.entry
+                                            reload()
+                                        }
                                     }
                                 }
                             }
@@ -241,7 +317,7 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                                     scope.launch {
                                         withContext(Dispatchers.IO) {
                                             MemoryRepository.forScope(context, current.first)
-                                                .confirm(current.second.id)
+                                                .confirm(current.second.id, MemorySource.USER)
                                         }
                                         selected = null
                                         reload()
@@ -268,7 +344,7 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
                                         MemoryRepository.forScope(context, current.first)
-                                            .forget(current.second.id, "用户手动删除")
+                                            .forget(current.second.id, "用户手动删除", MemorySource.USER)
                                     }
                                     selected = null
                                     reload()
@@ -319,6 +395,16 @@ internal fun AgentMemoryEntriesScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+        }
+        diagnostics?.let { fit ->
+            item(key = "memory_diagnostics") {
+                Text(
+                    text = fit.summary,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
             }
         }
         if (loading) {
@@ -386,13 +472,19 @@ private fun MemoryRow(scopeName: String, entry: MemoryEntry, onClick: () -> Unit
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = entry.content,
+                text = entry.content.ifBlank { "（已归档，正文已清空）" },
                 style = MiuixTheme.textStyles.body2,
                 color = if (entry.status == MemoryEntry.STATUS_ACTIVE) scheme.onSurface
                 else scheme.onSurfaceVariantSummary,
             )
             Text(
-                text = "${kindLabel(entry.kind)} · ${formatConfidence(entry.confidence)} · ${formatTime(entry.createdAt)}",
+                text = buildString {
+                    append(kindLabel(entry.kind))
+                    append(" · ").append(formatConfidence(entry.confidence))
+                    append(" · ").append(formatTime(entry.createdAt))
+                    if (entry.pinned != 0) append(" · 已锁")
+                    if (entry.expiredAt(System.currentTimeMillis())) append(" · 已过期")
+                },
                 style = MiuixTheme.textStyles.footnote2,
                 color = scheme.onSurfaceVariantSummary,
             )

@@ -29,8 +29,16 @@ internal data class MemoryEntryEntity(
     val subject: String,
     val content: String,
     @ColumnInfo(name = "payload_json") val payloadJson: String = "{}",
-    /** 0.0 – 1.0 */
+    /** 0.0 – 1.0：这条对不对 */
     val confidence: Double,
+    /** 0.0 – 1.0：这条要不要紧。与 confidence 分开问 */
+    val importance: Double = 0.5,
+    /** 基线强度 S0，衰减在读取时算，不落当前值 */
+    val strength: Double = 1.0,
+    /** 自动失效时间，null = 不自动失效 */
+    @ColumnInfo(name = "expires_at") val expiresAt: Long? = null,
+    /** 1 = 用户锁定：不衰减、不归档、模型不能改 */
+    val pinned: Int = 0,
     /** user | model | tool | import */
     val source: String,
     @ColumnInfo(name = "evidence_id") val evidenceId: String? = null,
@@ -67,4 +75,10 @@ internal data class MemoryAuditEntity(
     val at: Long,
     /** 只记原因，不记内容 */
     val note: String? = null,
+)
+
+/** 按状态的条目计数。不是实体，只是查询结果的投影。 */
+internal data class StatusCount(
+    @ColumnInfo(name = "status") val status: String,
+    @ColumnInfo(name = "cnt") val cnt: Int,
 )

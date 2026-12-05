@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.runBlocking
@@ -16,12 +17,12 @@ import kotlinx.coroutines.runBlocking
  * 必须改写（新 API 调 `Migration.migrate(SQLiteConnection)`）。主库有 29 个迁移，
  * 不该为了记忆付这个代价。
  *
- * 独立成库之后：主库一行不动，记忆库从 v1 开始，FFS5 与 trigram 都能用。
+ * 独立成库之后：主库一行不动，记忆库从 v1 开始，FTS5 与 trigram 都能用。
  * 代价是跨库事务不支持——记忆写入本来就是独立的，不受影响。
  */
 @Database(
     entities = [MemoryEntryEntity::class, MemoryAuditEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 internal abstract class MemoryDatabase : RoomDatabase() {
@@ -52,6 +53,7 @@ internal abstract class MemoryDatabase : RoomDatabase() {
         private fun build(context: Context): MemoryDatabase =
             Room.databaseBuilder(context, MemoryDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(
                     object : Callback() {
                         override fun onCreate(connection: SQLiteConnection) {
@@ -62,11 +64,65 @@ internal abstract class MemoryDatabase : RoomDatabase() {
                 .build()
 
         /**
+         * v1 → v2：补上重要性、基线强度、过期与锁定四个字段，并修正两处历史问题。
+         *
+         * - `last_hit_at` / `hit_count` 在 v1 里记的是「被注入」，语义不同。
+         *   留着会让所有条目误进「最近使用」召回，也让衰减永远不触发，统一清零。
+         * - 更新触发器从裸 `AFTER UPDATE` 收窄到 `OF content`：命中计数每轮都在写，
+         *   裸更新会让索引每轮删了重建。
+         */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /**
+         * 迁移正文，抽出来单独一个函数是为了能在纯 JVM 测试里直接跑——
+         * 这台机器上 Robolectric 起不来，迁移又恰好是最需要验证的一段。
+         */
+        internal fun migrateToV2(connection: SQLiteConnection) {
+            val columns = columnsOf(connection, "memory_entries")
+            if ("importance" !in columns) {
+                connection.exec("ALTER TABLE memory_entries ADD COLUMN importance REAL NOT NULL DEFAULT 0.5")
+            }
+            if ("strength" !in columns) {
+                connection.exec("ALTER TABLE memory_entries ADD COLUMN strength REAL NOT NULL DEFAULT 1.0")
+            }
+            if ("expires_at" !in columns) {
+                connection.exec("ALTER TABLE memory_entries ADD COLUMN expires_at INTEGER")
+            }
+            if ("pinned" !in columns) {
+                connection.exec("ALTER TABLE memory_entries ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            }
+            connection.exec(
+                "UPDATE memory_entries SET last_hit_at = NULL, hit_count = 0 " +
+                    "WHERE last_hit_at IS NOT NULL OR hit_count > 0",
+            )
+            connection.exec("DROP TRIGGER IF EXISTS entries_au")
+            connection.exec(UPDATE_TRIGGER)
+        }
+
+        private fun columnsOf(connection: SQLiteConnection, table: String): Set<String> {
+            val names = mutableSetOf<String>()
+            connection.prepare("PRAGMA table_info($table)").use { statement ->
+                while (statement.step()) {
+                    names += statement.getText(1)
+                }
+            }
+            return names
+        }
+
+        /** 只盯 content：命中计数每轮都在更新，裸 AFTER UPDATE 会把索引删了重建。 */
+        private const val UPDATE_TRIGGER =
+            "CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE OF content ON memory_entries BEGIN " +
+                "INSERT INTO memory_fts(memory_fts, rowid, content) VALUES ('delete', old.rowid, old.content); " +
+                "INSERT INTO memory_fts(rowid, content) VALUES (new.rowid, new.content); END"
+
+        /**
          * FTS5 + trigram。中文按字切等于搜不了，所以必须用 trigram；
          * external content 表不会自动同步，三个触发器是必须的——
          * 漏了搜索永远是空的，而且不报错。
          */
-        private fun createFullTextSearch(connection: SQLiteConnection) {
+        internal fun createFullTextSearch(connection: SQLiteConnection) {
             connection.exec(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(" +
                     "content, content='memory_entries', content_rowid='rowid', tokenize='trigram')",
@@ -79,11 +135,7 @@ internal abstract class MemoryDatabase : RoomDatabase() {
                 "CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON memory_entries BEGIN " +
                     "INSERT INTO memory_fts(memory_fts, rowid, content) VALUES ('delete', old.rowid, old.content); END",
             )
-            connection.exec(
-                "CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON memory_entries BEGIN " +
-                    "INSERT INTO memory_fts(memory_fts, rowid, content) VALUES ('delete', old.rowid, old.content); " +
-                    "INSERT INTO memory_fts(rowid, content) VALUES (new.rowid, new.content); END",
-            )
+            connection.exec(UPDATE_TRIGGER)
         }
 
         private fun SQLiteConnection.exec(sql: String) {

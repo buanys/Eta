@@ -79,6 +79,11 @@ app/src/main/kotlin/io/github/mangi/eta/
 
 判断方法：看报错是不是 `UnsatisfiedLinkError`。
 
+**`androidx.sqlite:sqlite-bundled` 的 native 库同样加载不了**（同一个 `UnsatisfiedLinkError`）。
+它只随 Android ABI 打包，JVM 单测里 `BundledSQLiteDriver().open(":memory:")` 直接炸。
+所以 `memory.db` 的迁移与 FTS 触发器**没法用 JVM 单测覆盖**，只能靠 instrumented test 或真机。
+`MemoryDatabase.migrateToV2` / `createFullTextSearch` 保持 `internal` 就是为了这个——换到能跑的环境直接调。
+
 ---
 
 ## 四、数据库
@@ -99,9 +104,21 @@ app/src/main/kotlin/io/github/mangi/eta/
 **记忆是独立的库**：`MemoryDatabase.get(context)` → `memory.db`，用
 `androidx.sqlite:sqlite-bundled`（自带 SQLite）。原因：系统 SQLite 不一定编了
 fts5，而给 Room 设 `BundledSQLiteDriver` 会要求重写主库全部历史迁移。
-记忆表：`memory_entries`（条目化，带 kind / confidence / source / valid_to /
-revision）、`memory_audit`（只记事件不记内容）、`memory_fts`（FTS5 trigram + 三触发器）。
-读注入在 `MemoryInjectionBuilder`，写通过 `MemoryRepository.forScope(scope)`。
+
+记忆库当前 **v2**（v1 只有基础条目字段）：
+
+```
+1 → 2   importance / strength / expires_at / pinned 四列
+        + last_hit_at、hit_count 清零（v1 记的是「注入」，语义不同）
+        + 更新触发器从裸 AFTER UPDATE 收窄到 OF content
+```
+
+表：`memory_entries`（kind / confidence / importance / strength / expires_at /
+pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只记事件不记内容）、
+`memory_fts`（FTS5 trigram + 三触发器）。
+读注入在 `MemoryInjectionBuilder`（`build` 取数、`assemble` 纯函数），写通过
+`MemoryRepository.forScope(scope)`，启动时 `MemoryMaintenance` 归档一次。
+`class`（rule / observation / guess）**不落库**，由 `kind` 派生。
 
 ---
 

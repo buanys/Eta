@@ -48,11 +48,14 @@ import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
 import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
+import io.github.mangi.eta.data.model.MemoryClass
 import io.github.mangi.eta.data.model.MemoryDraft
+import io.github.mangi.eta.data.model.MemoryForgetResult
 import io.github.mangi.eta.data.model.MemoryKind
 import io.github.mangi.eta.data.model.MemorySource
 import io.github.mangi.eta.data.model.MemoryUpdateResult
 import io.github.mangi.eta.data.model.MemoryWriteResult
+import io.github.mangi.eta.data.model.memoryClass
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.MemoryRepository
 import kotlinx.coroutines.runBlocking
@@ -445,7 +448,12 @@ internal class AgentLocalTools(
                 "memory_search" -> {
                     val query = args.optString("query").trim()
                     if (query.isEmpty()) return@runBlocking errorResult("MEMORY_EMPTY_QUERY", "query 不能为空")
-                    val entries = repository.search(query, args.optInt("limit", 20))
+                    val entries = repository.search(
+                        query = query,
+                        limit = args.optInt("limit", 20),
+                        kind = args.optString("kind").takeIf { it.isNotBlank() }?.let(MemoryKind::fromWire),
+                        subject = args.optString("subject").takeIf { it.isNotBlank() },
+                    )
                     JSONObject()
                         .put("ok", true)
                         .put("count", entries.size)
@@ -454,9 +462,27 @@ internal class AgentLocalTools(
                 }
                 "memory_add" -> {
                     val kind = MemoryKind.fromWire(args.optString("kind"))
-                    val source = if (kind == MemoryKind.INFERENCE) MemorySource.MODEL else MemorySource.USER
+                    val source = when {
+                        kind == MemoryKind.INFERENCE -> MemorySource.MODEL
+                        // 工具返回的事实不该冒充「用户说的」：来源决定打分权重，
+                        // 也决定冲突时谁该让步。
+                        args.optBoolean("from_tool", false) -> MemorySource.TOOL
+                        else -> MemorySource.USER
+                    }
                     val confidence = args.optDouble("confidence", defaultConfidence(kind))
                         .takeIf { !it.isNaN() } ?: defaultConfidence(kind)
+                    val supersedes = args.optJSONArray("supersedes")?.let { array ->
+                        (0 until array.length())
+                            .mapNotNull { array.optString(it).trim().takeIf(String::isNotEmpty) }
+                    }.orEmpty()
+                    // 规矩类只能在处理真实用户消息时记录。没有来源消息就说明这轮
+                    // 不是用户回合（定时任务、工具链），此时「用户说过」无从谈起。
+                    if (kind.memoryClass == MemoryClass.RULE && evidenceMessageId == null) {
+                        return@runBlocking errorResult(
+                            "MEMORY_NEEDS_USER",
+                            "规矩类记忆只能在用户消息回合里记录",
+                        )
+                    }
                     val result = repository.add(
                         MemoryDraft(
                             kind = kind,
@@ -465,6 +491,10 @@ internal class AgentLocalTools(
                             confidence = confidence,
                             source = source,
                             evidenceId = evidenceMessageId,
+                            supersedes = supersedes,
+                            importance = args.optDouble("importance", Double.NaN).takeIf { !it.isNaN() },
+                            expiresAt = args.optLong("expires_at", 0L).takeIf { it > 0L },
+                            pinned = args.optBoolean("pinned", false),
                         ),
                     )
                     when (result) {
@@ -482,11 +512,16 @@ internal class AgentLocalTools(
                         expectedRevision = args.optLong("expected_revision", -1),
                         content = args.optString("content").takeIf { it.isNotBlank() },
                         confidence = args.optDouble("confidence", Double.NaN).takeIf { !it.isNaN() },
+                        importance = args.optDouble("importance", Double.NaN).takeIf { !it.isNaN() },
                         actor = MemorySource.MODEL,
                     )
                     when (result) {
                         is MemoryUpdateResult.Ok -> JSONObject()
                             .put("ok", true).put("entry", result.entry.toToolJson()).toString()
+                        is MemoryUpdateResult.Locked -> errorResult(
+                            "MEMORY_LOCKED",
+                            "这条记忆被用户锁定，只有用户能改",
+                        )
                         is MemoryUpdateResult.Conflict -> JSONObject()
                             .put("ok", false)
                             .put("code", "MEMORY_CONFLICT")
@@ -506,8 +541,19 @@ internal class AgentLocalTools(
                     }
                 }
                 "memory_forget" -> {
-                    repository.forget(args.optString("id"), args.optString("reason", "用户要求删除"))
-                    JSONObject().put("ok", true).toString()
+                    when (
+                        val result = repository.forget(
+                            id = args.optString("id"),
+                            reason = args.optString("reason", "用户要求删除"),
+                            actor = MemorySource.MODEL,
+                        )
+                    ) {
+                        is MemoryForgetResult.Ok -> JSONObject().put("ok", true).toString()
+                        is MemoryForgetResult.Missing ->
+                            errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
+                        is MemoryForgetResult.Locked ->
+                            errorResult("MEMORY_LOCKED", "这条记忆被用户锁定，只有用户能删")
+                    }
                 }
                 "memory_confirm" -> {
                     when (val result = repository.confirm(args.optString("id"))) {
@@ -517,6 +563,8 @@ internal class AgentLocalTools(
                             errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
                         is MemoryUpdateResult.Conflict ->
                             errorResult("MEMORY_CONFLICT", "记忆已被修改，请重新读取")
+                        is MemoryUpdateResult.Locked ->
+                            errorResult("MEMORY_LOCKED", "这条记忆被用户锁定")
                     }
                 }
                 else -> errorResult("UNKNOWN_TOOL", "未知记忆工具：$name")
@@ -665,6 +713,9 @@ private fun io.github.mangi.eta.data.model.MemoryEntry.toToolJson(): JSONObject 
     .put("subject", subject)
     .put("content", content)
     .put("confidence", confidence)
+    .put("importance", importance)
+    .put("expires_at", expiresAt ?: JSONObject.NULL)
+    .put("pinned", pinned != 0)
     .put("source", source.wire)
     .put("status", status)
     .put("revision", revision)

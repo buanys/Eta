@@ -20,7 +20,9 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.agent.memory.ConversationMemoryPins
+import io.github.mangi.eta.agent.memory.MemoryInjection
 import io.github.mangi.eta.agent.memory.MemoryInjectionBuilder
+import io.github.mangi.eta.agent.memory.MemoryUsageJudge
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
@@ -179,7 +181,7 @@ internal class AgentRuntimeRunExecutor(
             val runProfile = AgentRunProfile.resolve(request.handoff?.source)
             // 优先读条目化的 memory.db；为空时回落到 Markdown 快照。
             // 迁移（M6）还没做，回落保证切换过程中不会突然失忆。
-            val memoryContext = when {
+            val memoryInjection: InjectedMemory? = when {
                 runProfile === AgentRunProfile.ASSISTANT -> runCatching {
                     injectedOrMarkdown(
                         appContext = appContext,
@@ -193,7 +195,7 @@ internal class AgentRuntimeRunExecutor(
                     AndroidAgentLogger.warnThrottled("assistant_memory_context_failed") {
                         "Assistant memory context unavailable: type=${throwable.safeLogType()}"
                     }
-                    AgentMemoryContextBuilder.empty(request.config.contextWindow)
+                    null
                 }
                 memoryEnabled -> runCatching {
                     injectedOrMarkdown(
@@ -208,8 +210,13 @@ internal class AgentRuntimeRunExecutor(
                     AndroidAgentLogger.warnThrottled("agent_memory_context_failed") {
                         "Agent memory context unavailable: type=${throwable.safeLogType()}"
                     }
-                    AgentMemoryContextBuilder.empty(request.config.contextWindow)
+                    null
                 }
+                else -> null
+            }
+            val memoryContext = memoryInjection?.injection?.context ?: when {
+                runProfile === AgentRunProfile.ASSISTANT || memoryEnabled ->
+                    AgentMemoryContextBuilder.empty(request.config.contextWindow)
                 else -> AgentMemoryContext.DISABLED
             }
             if (request.config.terminalTools || request.config.deviceDirectTools) {
@@ -522,6 +529,13 @@ internal class AgentRuntimeRunExecutor(
                 )
             }
             response = completedResponse
+            // 只有「回复里真的说出了这条记忆」才算用到；被注入进上下文不算。
+            // 否则常驻的规矩每轮 +1，last_hit_at 永远新鲜，衰减与最近使用召回都会失效。
+            runCatching {
+                val injected = memoryInjection ?: return@runCatching
+                val used = MemoryUsageJudge.usedIds(injected.injection.items, completedResponse.content)
+                if (used.isNotEmpty()) runBlocking { injected.repository.recordUsage(used) }
+            }
             AgentRuntimeWire.RunResult(
                 runId = request.runId,
                 ok = true,
@@ -707,6 +721,20 @@ internal class AgentRuntimeRunExecutor(
  * 回落顺序不能反——条目库已有内容时说明迁移跑过，此时再看 Markdown
  * 会把两份数据混着注入，模型看到互相矛盾的记忆。
  */
+private class InjectedMemory(
+    val injection: MemoryInjection,
+    val repository: MemoryRepository,
+)
+
+/**
+ * 记忆注入的单一入口：条目库优先，迁移完成前回落到 Markdown 快照。
+ *
+ * 回落顺序不能反——条目库已有内容时说明迁移跑过，此时再看 Markdown
+ * 会把两份数据混着注入，模型看到互相矛盾的记忆。
+ *
+ * 返回注入结果与它用的仓储，run 结束后拿回复判定「实际使用」，
+ * 注入本身不记命中。
+ */
 private fun injectedOrMarkdown(
     appContext: Context,
     conversationId: String?,
@@ -714,13 +742,17 @@ private fun injectedOrMarkdown(
     contextWindow: Int?,
     query: String?,
     markdown: () -> AgentMemorySnapshot,
-): AgentMemoryContext = runBlocking {
+): InjectedMemory = runBlocking {
     val repository = MemoryRepository.forScope(appContext, scope)
     val injection = MemoryInjectionBuilder.build(repository, contextWindow, query)
-    if (injection.hitIds.isNotEmpty()) {
-        // 一次 run 只写一次命中记录，不放在逐条读取的路径上。
-        runCatching { repository.flushHits(injection.hitIds) }
+    if (injection.context.coreContent.isNotBlank()) {
+        return@runBlocking InjectedMemory(injection, repository)
     }
-    if (injection.context.coreContent.isNotBlank()) return@runBlocking injection.context
-    ConversationMemoryPins.contextFor(conversationId, markdown(), contextWindow)
+    InjectedMemory(
+        injection = MemoryInjection(
+            context = ConversationMemoryPins.contextFor(conversationId, markdown(), contextWindow),
+            items = emptyList(),
+        ),
+        repository = repository,
+    )
 }

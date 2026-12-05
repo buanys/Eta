@@ -3,6 +3,7 @@ package io.github.mangi.eta.data.repository
 import io.github.mangi.eta.data.db.MemoryAuditEntity
 import io.github.mangi.eta.data.db.MemoryDao
 import io.github.mangi.eta.data.db.MemoryEntryEntity
+import io.github.mangi.eta.data.db.StatusCount
 import androidx.sqlite.db.SupportSQLiteQuery
 
 /** 内存版 DAO：只实现写入流程需要的部分，不碰 Room。 */
@@ -27,15 +28,18 @@ internal class FakeMemoryDao : MemoryDao {
 
     override suspend fun searchLike(
         scope: String,
-        status: String,
         query: String,
         limit: Int,
     ): List<MemoryEntryEntity> = entries.values
-        .filter { it.scope == scope && it.status == status && it.content.contains(query) }
+        .filter { it.scope == scope && it.status != "deleted" && it.content.contains(query) }
         .take(limit)
 
-    override suspend fun recentlyHit(scope: String, since: Long, limit: Int): List<MemoryEntryEntity> =
-        emptyList()
+    override suspend fun recentlyHit(
+        scope: String,
+        since: Long,
+        minConfidence: Double,
+        limit: Int,
+    ): List<MemoryEntryEntity> = emptyList()
 
     override suspend fun upsert(entry: MemoryEntryEntity) {
         entries[entry.id] = entry
@@ -51,6 +55,16 @@ internal class FakeMemoryDao : MemoryDao {
     }
 
     override suspend fun archiveSuperseded(before: Long, now: Long): Int = 0
+
+    override suspend fun archiveExpired(before: Long, now: Long): Int = 0
+
+    override suspend fun statusCounts(scope: String): List<StatusCount> =
+        entries.values
+            .filter { it.scope == scope }
+            .groupBy { it.status }
+            .map { (status, list) -> StatusCount(status, list.size) }
+
+    override suspend fun rawCount(query: SupportSQLiteQuery): Int = entries.values.count { it.status != "deleted" }
 
     override suspend fun insertAudit(audit: MemoryAuditEntity) {
         audits += audit

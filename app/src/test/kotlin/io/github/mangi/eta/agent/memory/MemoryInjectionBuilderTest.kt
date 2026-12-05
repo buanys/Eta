@@ -104,9 +104,10 @@ class MemoryInjectionBuilderTest {
             dao.seed(
                 entry(
                     id = "e$index",
-                    kind = MemoryKind.FACT,
-                    subject = "user",
-                    content = "第 $index 条：老大的一条很长的记忆内容，用来测试预算截断".padEnd(90, '。'),
+                    // 规矩不封顶，才能把预算顶穿；身份段有 12 条上限。
+                    kind = MemoryKind.CONSTRAINT,
+                    subject = "topic:规则$index",
+                    content = "第 $index 条：一条很长的约束内容，用来测试预算截断".padEnd(90, '。'),
                 ),
             )
         }
@@ -135,7 +136,7 @@ class MemoryInjectionBuilderTest {
 
         val injection = buildInjection(dao, query = "我们上次说的缓存")
         assertTrue(injection.context.coreContent.contains("缓存策略分三层"))
-        assertTrue(injection.hitIds.contains("1"))
+        assertTrue(injection.items.any { it.id == "1" })
     }
 
     @Test
@@ -168,8 +169,7 @@ class MemoryInjectionBuilderTest {
     }
 
     @Test
-    fun `taboo blocks related entries from being injected`() {
-        val dao = FakeMemoryDao()
+    fun `taboo blocks related entries from being injected`() {        val dao = FakeMemoryDao()
         dao.seed(entry("1", MemoryKind.TABOO, "topic:工作", "不要主动提工作"))
         dao.seed(entry("2", MemoryKind.FACT, "user", "老大最近工作压力很大"))
         dao.seed(entry("3", MemoryKind.FACT, "user", "老大住在合川"))
@@ -177,5 +177,37 @@ class MemoryInjectionBuilderTest {
         val text = build(dao).coreContent
         assertFalse("老大最近工作压力很大" in text)
         assertTrue(text.contains("老大住在合川"))
+    }
+
+    @Test
+    fun `expired entries are not injected`() {
+        val dao = FakeMemoryDao()
+        dao.seed(
+            entry("1", MemoryKind.FACT, "user", "下周三下午三点开会")
+                .copy(expiresAt = 1_000L),
+        )
+        assertFalse(build(dao).coreContent.contains("开会"))
+    }
+
+    @Test
+    fun `faded low-importance inference is not injected but still searchable`() = runBlocking {
+        val dao = FakeMemoryDao()
+        dao.seed(
+            entry("1", MemoryKind.INFERENCE, "user", "老大可能喜欢清淡口味", confidence = 0.4)
+                .copy(importance = 0.4),
+        )
+        dao.searchResult = dao.entries.values.toList()
+        assertFalse(buildInjection(dao, query = "口味").context.coreContent.contains("清淡"))
+        assertTrue(MemoryRepository(dao, "main").search("口味").isNotEmpty())
+    }
+
+    @Test
+    fun `rules never fade`() {
+        val dao = FakeMemoryDao()
+        dao.seed(
+            entry("1", MemoryKind.AUTHORIZATION, "app:微信", "可以代发消息")
+                .copy(createdAt = 1L, updatedAt = 1L, lastHitAt = null),
+        )
+        assertTrue(build(dao).coreContent.contains("可以代发消息"))
     }
 }
