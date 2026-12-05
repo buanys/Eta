@@ -9,6 +9,7 @@ import io.github.mangi.eta.data.repository.MemoryRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,8 +50,12 @@ class MemoryInjectionBuilderTest {
     private fun build(dao: FakeMemoryDao, window: Int = 128_000): AgentMemoryContext =
         buildInjection(dao, window).context
 
+    /** 系统提示里的规矩 + 跟随用户消息的补丁，合起来才是模型看到的全部。 */
+    private fun MemoryInjection.allText(): String =
+        listOf(context.coreContent, runtime).filter { it.isNotBlank() }.joinToString("\n")
+
     @Test
-    fun `entries are grouped by purpose`() {
+    fun `rules go to the system prompt and the rest rides with the user message`() {
         val dao = FakeMemoryDao()
         dao.seed(entry("1", MemoryKind.AUTHORIZATION, "app:微信", "可以代发消息，每天不超过 3 条"))
         dao.seed(entry("2", MemoryKind.CONSTRAINT, "topic:工作时间", "工作日九点到六点不打扰"))
@@ -58,14 +63,35 @@ class MemoryInjectionBuilderTest {
         dao.seed(entry("4", MemoryKind.PREFERENCE, "person:张三", "张三喜欢喝美式"))
         dao.seed(entry("5", MemoryKind.FACT, "topic:缓存", "缓存策略已经改成分层"))
 
-        // 「当前相关」只在被提及时召回，所以这一条要带 query。
-        val text = buildInjection(dao, query = "缓存").context.coreContent
-        assertTrue(text.indexOf("授权与约束") < text.indexOf("关于用户"))
-        assertTrue(text.indexOf("关于用户") < text.indexOf("当前相关"))
-        assertTrue(text.contains("每天不超过 3 条"))
-        assertTrue(text.contains("老大住在合川"))
-        assertTrue(text.contains("张三喜欢喝美式"))
-        assertTrue(text.contains("缓存策略已经改成分层"))
+        val injection = buildInjection(dao, query = "缓存")
+        val rules = injection.context.coreContent
+        val runtime = injection.runtime
+
+        // 规矩段是缓存前缀的一部分，只能有规矩
+        assertTrue(rules.contains("每天不超过 3 条"))
+        assertTrue(rules.contains("工作日九点到六点不打扰"))
+        assertFalse(rules.contains("老大住在合川"))
+
+        // 画像与召回跟随用户消息
+        assertTrue(runtime.contains("老大住在合川"))
+        assertTrue(runtime.contains("张三喜欢喝美式"))
+        assertTrue(runtime.contains("缓存策略已经改成分层"))
+        assertTrue(runtime.indexOf("老大住在合川") < runtime.indexOf("缓存策略已经改成分层"))
+    }
+
+    @Test
+    fun `rules block is byte stable across different questions`() {
+        val dao = FakeMemoryDao()
+        dao.seed(entry("1", MemoryKind.CONSTRAINT, "topic:工作时间", "工作日九点到六点不打扰"))
+        dao.seed(entry("2", MemoryKind.AUTHORIZATION, "app:日历", "可以代为创建日程"))
+        dao.seed(entry("3", MemoryKind.FACT, "topic:缓存", "缓存策略分三层"))
+
+        val first = buildInjection(dao, query = "缓存怎么做的")
+        val second = buildInjection(dao, query = "帮我建个日程")
+        // 问法不同，规则段必须逐字节相同，否则前缀缓存每轮作废
+        assertEquals(first.context.coreContent, second.context.coreContent)
+        // 而随消息走的补丁本来就该不同
+        assertNotEquals(first.runtime, second.runtime)
     }
 
     @Test
@@ -74,7 +100,7 @@ class MemoryInjectionBuilderTest {
         dao.seed(entry("1", MemoryKind.TABOO, "topic:工作", "不要主动提工作"))
         dao.seed(entry("2", MemoryKind.FACT, "user", "老大住在合川"))
 
-        val text = build(dao).coreContent
+        val text = buildInjection(dao).allText()
         assertFalse(text.contains("不要主动提工作"))
         assertTrue(text.contains("老大住在合川"))
     }
@@ -85,9 +111,9 @@ class MemoryInjectionBuilderTest {
         dao.seed(
             entry("1", MemoryKind.INFERENCE, "user", "老大可能喜欢清淡口味", confidence = 0.4),
         )
-        // 推断不进「关于用户」，只在被召回时出现——它本来就不该当背景事实。
+        // 推断不进画像段，只在被召回时出现——它本来就不该当背景事实。
         dao.searchResult = dao.entries.values.toList()
-        val text = buildInjection(dao, query = "口味").context.coreContent
+        val text = buildInjection(dao, query = "口味").allText()
         assertTrue(text.contains("（推断）"))
     }
 
@@ -98,13 +124,13 @@ class MemoryInjectionBuilderTest {
     }
 
     @Test
-    fun `budget truncates long memory and flags it`() {
+    fun `budget truncates long rules and flags it`() {
         val dao = FakeMemoryDao()
         repeat(80) { index ->
             dao.seed(
                 entry(
                     id = "e$index",
-                    // 规矩不封顶，才能把预算顶穿；身份段有 12 条上限。
+                    // 规矩不封顶，才能把预算顶穿；画像段有 12 条上限。
                     kind = MemoryKind.CONSTRAINT,
                     subject = "topic:规则$index",
                     content = "第 $index 条：一条很长的约束内容，用来测试预算截断".padEnd(90, '。'),
@@ -120,12 +146,11 @@ class MemoryInjectionBuilderTest {
     fun `subject mentioned in the query is recalled as relevant`() {
         val dao = FakeMemoryDao()
         dao.seed(entry("1", MemoryKind.FACT, "app:微信", "微信里不要发长语音"))
-        // 关于 user 的条目始终注入；app 主题只在被提及时召回
-        val withoutQuery = build(dao)
-        assertFalse(withoutQuery.coreContent.contains("不要发长语音"))
+        // app 主题只在被提及时召回
+        assertFalse(buildInjection(dao).runtime.contains("不要发长语音"))
 
-        val withQuery = buildInjection(dao, query = "帮我在微信里回一下").context
-        assertTrue(withQuery.coreContent.contains("不要发长语音"))
+        val withQuery = buildInjection(dao, query = "帮我在微信里回一下")
+        assertTrue(withQuery.runtime.contains("不要发长语音"))
     }
 
     @Test
@@ -135,7 +160,7 @@ class MemoryInjectionBuilderTest {
         dao.searchResult = dao.entries.values.toList()
 
         val injection = buildInjection(dao, query = "我们上次说的缓存")
-        assertTrue(injection.context.coreContent.contains("缓存策略分三层"))
+        assertTrue(injection.runtime.contains("缓存策略分三层"))
         assertTrue(injection.items.any { it.id == "1" })
     }
 
@@ -169,12 +194,13 @@ class MemoryInjectionBuilderTest {
     }
 
     @Test
-    fun `taboo blocks related entries from being injected`() {        val dao = FakeMemoryDao()
+    fun `taboo blocks related entries from being injected`() {
+        val dao = FakeMemoryDao()
         dao.seed(entry("1", MemoryKind.TABOO, "topic:工作", "不要主动提工作"))
         dao.seed(entry("2", MemoryKind.FACT, "user", "老大最近工作压力很大"))
         dao.seed(entry("3", MemoryKind.FACT, "user", "老大住在合川"))
 
-        val text = build(dao).coreContent
+        val text = buildInjection(dao).allText()
         assertFalse("老大最近工作压力很大" in text)
         assertTrue(text.contains("老大住在合川"))
     }
@@ -186,7 +212,7 @@ class MemoryInjectionBuilderTest {
             entry("1", MemoryKind.FACT, "user", "下周三下午三点开会")
                 .copy(expiresAt = 1_000L),
         )
-        assertFalse(build(dao).coreContent.contains("开会"))
+        assertFalse(buildInjection(dao).allText().contains("开会"))
     }
 
     @Test
@@ -197,7 +223,7 @@ class MemoryInjectionBuilderTest {
                 .copy(importance = 0.4),
         )
         dao.searchResult = dao.entries.values.toList()
-        assertFalse(buildInjection(dao, query = "口味").context.coreContent.contains("清淡"))
+        assertFalse(buildInjection(dao, query = "口味").allText().contains("清淡"))
         assertTrue(MemoryRepository(dao, "main").search("口味").isNotEmpty())
     }
 

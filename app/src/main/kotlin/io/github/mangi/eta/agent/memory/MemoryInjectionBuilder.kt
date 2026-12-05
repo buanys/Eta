@@ -11,20 +11,35 @@ internal data class MemoryInjectionItem(
     val content: String,
 )
 
-/** 一次注入的结果：文本上下文 + 本次注入了哪些条目。 */
+/**
+ * 一次注入的结果。
+ *
+ * 拆成两块是为了缓存：
+ * - [context] 进系统提示，**只放规矩**（授权 / 约束）。它只在用户改规矩时变化，
+ *   其余时间字节完全一致，前缀缓存才守得住。
+ * - [runtime] 跟随本轮用户消息，放画像与召回结果。它本来就每轮不同，
+ *   放在历史之后不破坏任何已缓存的前缀。
+ *
+ * 反过来放（全塞系统提示）的话，系统提示一变，它后面的技能、历史、本轮提问
+ * 全部失配——等于每轮重算整段历史。
+ */
 internal data class MemoryInjection(
     val context: AgentMemoryContext,
     val items: List<MemoryInjectionItem>,
-)
+    val runtime: String = "",
+) {
+    /** 库里有没有东西可注入。决定要不要回落到 Markdown 快照。 */
+    val hasContent: Boolean
+        get() = context.coreContent.isNotBlank() || runtime.isNotBlank()
+}
 
 /**
- * 把条目化的记忆组装成注入系统提示的文本。
+ * 把条目化的记忆组装成注入文本。
  *
  * 分两段：`build` 负责取数（查库），`assemble` 是纯函数——
  * 它只依赖传入的条目和当前时间，不碰数据库、不碰 Android API。
  * 拆开是为了评测集能在纯 JVM 单测里跑（这台机器上 Robolectric 跑不了）。
  *
- * 三段：授权与约束 / 关于用户 / 当前相关。
  * `taboo` 不展示：它不是知识，是闸。展示出来等于把「不许提的事」写进正文。
  *
  * 这里只负责「注入什么」。命中记在 run 结束后由 [MemoryUsageJudge] 判定，
@@ -39,6 +54,9 @@ internal object MemoryInjectionBuilder {
 
     /** 「关于用户」的条数上限：身份要常驻，但不能把预算吃光。 */
     private const val PROFILE_LIMIT = 12
+
+    /** 跟随用户消息的补丁上限：它是每轮未缓存的字节，越短越省。 */
+    private const val RUNTIME_BUDGET_CHARS = 2_000
     private const val DAY_MS = 86_400_000.0
 
     suspend fun build(
@@ -65,7 +83,7 @@ internal object MemoryInjectionBuilder {
     }
 
     /**
-     * 纯函数：条目 + 本次检索命中的候选 → 注入文本。
+     * 纯函数：条目 + 本次检索命中的候选 → 注入结果。
      *
      * `candidates` 是 B / C 两路的结果（全文检索、最近使用），A 路（subject
      * 命中）在这里自己算。三条路按 id 去重。
@@ -98,60 +116,89 @@ internal object MemoryInjectionBuilder {
         }
         candidates.forEach { recalled[it.id] = it }
 
-        // 长期背景：规矩与身份，始终注入。身份段要封顶——不封的话
-        // 事实与偏好一多就把预算吃光，「当前相关」永远轮不到。
-        val rules = all.filter { it.kind == MemoryKind.AUTHORIZATION || it.kind == MemoryKind.CONSTRAINT }
-        val aboutUser = all.filter { isAboutUser(it) }
+        // 规矩段进系统提示，必须逐字节稳定：排序只依赖条目自身，
+        // 不能用会随时间变化的分数，否则每轮排序变化都会废掉前缀缓存。
+        val rules = all
+            .filter { it.kind == MemoryKind.AUTHORIZATION || it.kind == MemoryKind.CONSTRAINT }
+            .sortedWith(compareBy({ kindRank(it.kind) }, { it.createdAt }, { it.id }))
+        val profile = all.filter { isAboutUser(it) }
             .sortedByDescending { score(it, now) }
             .take(PROFILE_LIMIT)
-        // 当前相关：召回到的、且不属于上面两段的。
-        // 必须再过一遍 all：检索是直接查库的，没经过「过期 / 逻辑遗忘」的过滤。
+        val background = profile.mapTo(mutableSetOf()) { it.id }
         val visible = all.mapTo(HashSet()) { it.id }
-        val background = (rules + aboutUser).mapTo(mutableSetOf()) { it.id }
         val relevant = recalled.values
             .filter { it.id in visible }
             .filter { it.id !in background }
             .sortedByDescending { score(it, now) }
 
-        val body = StringBuilder()
-        var truncated = false
         val included = mutableListOf<MemoryInjectionItem>()
-        fun appendGroup(title: String, group: List<MemoryEntry>) {
-            if (group.isEmpty() || body.length >= budget) return
-            body.append("## ").append(title).append('\n')
-            for (entry in group) {
-                // 按「将要追加的长度」判断，否则单条长内容会把总量顶出预算。
-                val cost = entry.content.length + 4
-                if (body.length + cost > budget) {
-                    truncated = true
-                    break
-                }
-                body.append("- ").append(entry.content)
-                if (entry.kind == MemoryKind.INFERENCE) body.append("（推断）")
-                body.append('\n')
-                included += MemoryInjectionItem(entry.id, entry.content)
-            }
-        }
-        appendGroup("授权与约束", rules.sortedByDescending { score(it, now) })
-        appendGroup("关于用户", aboutUser)
-        appendGroup("当前相关", relevant)
+        var rulesTruncated = false
+        val rulesBody = StringBuilder()
+        appendGroup(rulesBody, rules, budget, included) { rulesTruncated = true }
 
-        val content = body.toString().trim()
-        if (content.isBlank()) {
+        val runtimeBody = StringBuilder()
+        var runtimeTruncated = false
+        appendGroup(runtimeBody, profile, RUNTIME_BUDGET_CHARS, included) { runtimeTruncated = true }
+        appendGroup(runtimeBody, relevant, RUNTIME_BUDGET_CHARS, included) { runtimeTruncated = true }
+
+        val runtime = runtimeBody.toString().trim()
+        val core = rulesBody.toString().trim()
+        if (core.isBlank() && runtime.isBlank()) {
             return MemoryInjection(AgentMemoryContextBuilder.empty(contextWindow), emptyList())
         }
         return MemoryInjection(
             context = AgentMemoryContext(
                 enabled = true,
                 revision = revisionOf(all),
-                byteSize = content.length * 2,
-                coreContent = content,
-                coreTruncated = truncated,
+                byteSize = core.length * 2,
+                coreContent = core,
+                coreTruncated = rulesTruncated,
                 headingIndex = "",
                 coreBudgetChars = budget,
             ),
             items = included,
+            runtime = buildString {
+                if (runtime.isNotBlank()) {
+                    appendLine("<memory_context>")
+                    appendLine(runtime)
+                    if (runtimeTruncated) appendLine("[记忆超出补丁预算，按需调用 memory_search 检索]")
+                    append("</memory_context>")
+                }
+            },
         )
+    }
+
+    /**
+     * 追加一组条目。超过预算就停，并把「被截断」告诉调用方。
+     *
+     * 按「将要追加的长度」判断，否则单条长内容会把总量顶出预算。
+     */
+    private inline fun appendGroup(
+        target: StringBuilder,
+        group: List<MemoryEntry>,
+        budget: Int,
+        included: MutableList<MemoryInjectionItem>,
+        onTruncated: () -> Unit,
+    ) {
+        if (group.isEmpty()) return
+        for (entry in group) {
+            val cost = entry.content.length + 4
+            if (target.length + cost > budget) {
+                onTruncated()
+                break
+            }
+            target.append("- ").append(entry.content)
+            if (entry.kind == MemoryKind.INFERENCE) target.append("（推断）")
+            target.append('\n')
+            included += MemoryInjectionItem(entry.id, entry.content)
+        }
+    }
+
+    /** 规矩段的排序权重：授权在前、约束在后，同 kind 按创建时间。 */
+    private fun kindRank(kind: MemoryKind): Int = when (kind) {
+        MemoryKind.AUTHORIZATION -> 0
+        MemoryKind.CONSTRAINT -> 1
+        else -> 2
     }
 
     /**
@@ -193,14 +240,14 @@ internal object MemoryInjectionBuilder {
         return key.isNotBlank() && query.contains(key, ignoreCase = true)
     }
 
-    /** 关于人的事实与偏好进「关于用户」，其他（app / place / topic）归「当前相关」。 */
+    /** 关于人的事实与偏好进画像段，其他（app / place / topic）归「当前相关」。 */
     private fun isAboutUser(entry: MemoryEntry): Boolean {
         if (entry.kind != MemoryKind.FACT && entry.kind != MemoryKind.PREFERENCE) return false
         val subject = entry.subject
         return subject == "user" || subject == "device" || subject.startsWith("person:")
     }
 
-    /** 任一事实变了就换 revision，避免注入内容被旧的 pin 缓存挡住。 */
+    /** 任一事实变了就换 revision，便于排查「注入没刷新」。 */
     private fun revisionOf(entries: List<MemoryEntry>): String {
         val latest = entries.maxOfOrNull { it.updatedAt } ?: 0L
         val sum = entries.sumOf { it.revision }

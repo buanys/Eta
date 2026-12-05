@@ -219,6 +219,8 @@ internal class AgentRuntimeRunExecutor(
                     AgentMemoryContextBuilder.empty(request.config.contextWindow)
                 else -> AgentMemoryContext.DISABLED
             }
+            // 画像与召回结果跟随用户消息，不进系统提示——那部分每轮都变。
+            val runtimeMemory = memoryInjection?.injection?.runtime.orEmpty()
             if (request.config.terminalTools || request.config.deviceDirectTools) {
                 // 启动探测由 App 拥有；模型首轮等待其结果，并在历史曾授权但临时未就绪时自动复检。
                 runController.throwIfCancelled()
@@ -516,6 +518,7 @@ internal class AgentRuntimeRunExecutor(
                 runController = runController,
                 skillContext = skillContext,
                 memoryContext = memoryContext,
+                runtimeMemory = runtimeMemory,
                 additionalTools = runTools,
                 executionContext = executor.terminalExecutionContext,
             ) { event ->
@@ -745,7 +748,7 @@ private fun injectedOrMarkdown(
 ): InjectedMemory = runBlocking {
     val repository = MemoryRepository.forScope(appContext, scope)
     val injection = MemoryInjectionBuilder.build(repository, contextWindow, query)
-    if (injection.context.coreContent.isNotBlank()) {
+    if (injection.hasContent) {
         return@runBlocking InjectedMemory(injection, repository)
     }
     InjectedMemory(

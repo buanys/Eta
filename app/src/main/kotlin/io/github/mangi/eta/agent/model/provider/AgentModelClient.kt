@@ -116,6 +116,7 @@ internal object AgentModelClient {
         runController: AgentRunController = AgentRunController(),
         skillContext: SkillContext = SkillContext.EMPTY,
         memoryContext: AgentMemoryContext = AgentMemoryContext.DISABLED,
+        runtimeMemory: String = "",
         additionalTools: JSONArray = JSONArray(),
         executionContext: TerminalExecutionContext? = null,
         capabilitiesProvider: () -> AgentToolCapabilities = { AgentToolCapabilities(rootAvailable = false) },
@@ -164,6 +165,7 @@ internal object AgentModelClient {
                 roleplayContext = roleplayContext,
                 executionContext = executionContext,
                 extraSystemContext = extraSystemContext,
+                runtimeMemory = runtimeMemory,
             ).also { built ->
                 contextSpan.finish(extra = mapOf("messages" to built.length().toString()))
             }
