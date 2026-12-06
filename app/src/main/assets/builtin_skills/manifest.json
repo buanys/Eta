@@ -19,6 +19,16 @@
       "hasReferences": false,
       "hasAssets": false,
       "hasEvals": false
+    },
+    {
+      "id": "rich-markdown",
+      "name": "rich-markdown",
+      "description": "聊天内富渲染块的输出规范与可运行示例；需要在回答里画图、展示多图、列步骤、问参数或给可编辑长文时先读这份。",
+      "assetPath": "builtin_skills/rich-markdown",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
     }
   ]
 }

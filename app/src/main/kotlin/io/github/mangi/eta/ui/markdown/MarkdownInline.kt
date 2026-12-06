@@ -32,6 +32,7 @@ internal data class MarkdownInlineStyle(
     val codeBackground: Color,
     val strongColor: Color = Color.Unspecified,
     val codeColor: Color = Color.Unspecified,
+    val isDark: Boolean = false,
 ) {
     companion object {
         val Default = MarkdownInlineStyle(

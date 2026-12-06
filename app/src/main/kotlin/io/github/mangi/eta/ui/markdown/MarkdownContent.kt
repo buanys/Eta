@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
@@ -72,6 +73,15 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.StatusWarning
+import io.github.mangi.eta.ui.markdown.rich.ChartKind
+import io.github.mangi.eta.ui.markdown.rich.EtaBarChart
+import io.github.mangi.eta.ui.markdown.rich.EtaDocumentCard
+import io.github.mangi.eta.ui.markdown.rich.EtaDonutChart
+import io.github.mangi.eta.ui.markdown.rich.EtaImageGridCard
+import io.github.mangi.eta.ui.markdown.rich.EtaInteractiveUiCard
+import io.github.mangi.eta.ui.markdown.rich.EtaLineChart
+import io.github.mangi.eta.ui.markdown.rich.EtaTaskStatusCard
+import io.github.mangi.eta.ui.markdown.rich.MermaidPreviewCard
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -227,6 +237,77 @@ private fun MarkdownBlockView(block: MarkdownBlock, scope: MarkdownRenderScope) 
                 .height(0.5.dp)
                 .background(scope.style.ruleColor),
         )
+        is MarkdownMermaid -> DisableSelection {
+            MermaidPreviewCard(
+                spec = block.spec,
+                style = scope.style,
+                isStreamingOpen = block.isStreamingOpen,
+            )
+        }
+        is MarkdownChart -> DisableSelection {
+            when (block.spec.kind) {
+                ChartKind.Bar -> EtaBarChart(spec = block.spec, style = scope.style)
+                ChartKind.Line -> EtaLineChart(spec = block.spec, style = scope.style)
+                ChartKind.Donut -> EtaDonutChart(spec = block.spec, style = scope.style)
+            }
+        }
+        is MarkdownImageGrid -> DisableSelection {
+            EtaImageGridCard(spec = block.spec, style = scope.style)
+        }
+        is MarkdownTaskCard -> DisableSelection {
+            EtaTaskStatusCard(spec = block.spec, style = scope.style)
+        }
+        is MarkdownRichPlaceholder -> DisableSelection {
+            MarkdownRichPlaceholderCard(block = block, style = scope.style)
+        }
+        is MarkdownInteractiveUi -> DisableSelection {
+            EtaInteractiveUiCard(
+                spec = block.spec,
+                blockOffset = block.offset,
+                style = scope.style,
+            )
+        }
+        is MarkdownDocumentCard -> DisableSelection {
+            EtaDocumentCard(
+                spec = block.spec,
+                blockOffset = block.offset,
+                style = scope.style,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownRichPlaceholderCard(
+    block: MarkdownRichPlaceholder,
+    style: MarkdownStyle,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .squircleSurface(color = style.codeBackground, cornerRadius = 14.dp)
+            .squircleBorder(width = 0.5.dp, color = style.subtleBorderColor, cornerRadius = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.rich_placeholder_generating, block.kindLabel),
+            style = MiuixTheme.textStyles.footnote1.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = style.secondaryColor,
+        )
+        val preview = block.rawPreview.trim()
+        if (preview.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = preview,
+                style = style.code.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
+                color = style.secondaryColor,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

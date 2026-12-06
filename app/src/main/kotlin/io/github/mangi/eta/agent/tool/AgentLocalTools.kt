@@ -4,6 +4,8 @@ import android.content.Context
 import android.view.Display
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
+import io.github.mangi.eta.agent.tasklist.TaskListToolExecutor
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
@@ -331,6 +333,7 @@ internal class AgentLocalTools(
                 )
                 in AgentFileToolCatalog.names -> textResult(terminalTool { terminalController.fileTool(toolCall.name, args) })
                 in AgentMemoryToolCatalog.names -> textResult(memoryTool(toolCall.name, args))
+                AgentTaskListToolCatalog.TOOL_NAME -> TaskListToolExecutor.execute(args)
                 "skills_list" -> textResult(skillTools.list(args))
                 "skills_read" -> textResult(skillTools.read(args))
                 "skills_read_resource" -> textResult(skillTools.readResource(args))

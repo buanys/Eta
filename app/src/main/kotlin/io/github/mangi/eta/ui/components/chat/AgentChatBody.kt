@@ -51,6 +51,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
+import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
+import io.github.mangi.eta.ui.markdown.rich.DocumentRevisionStore
+import io.github.mangi.eta.ui.markdown.rich.InteractiveFormStateStore
+import io.github.mangi.eta.ui.markdown.rich.LocalRichMarkdownHost
+import io.github.mangi.eta.ui.markdown.rich.RichMarkdownInteractionHost
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -245,13 +251,34 @@ internal fun AgentChatBody(
         }
     }
 
+    // 富渲染交互宿主：表单提交与文档回写都走这里，刻意不碰状态层与数据库。
+    // richDraftText 非空时优先于外部 input 显示，提交后清空交还给外部同步。
+    val richRevisionStore = remember { DocumentRevisionStore() }
+    val richFormStateStore = remember { InteractiveFormStateStore() }
+    var richDraftText by remember { mutableStateOf<String?>(null) }
+    var richDraftVersion by remember { mutableIntStateOf(0) }
+    val richMarkdownHost = remember(richRevisionStore, richFormStateStore) {
+        RichMarkdownInteractionHost(
+            onSendPrompt = { prompt ->
+                richDraftText = null
+                onSubmit(prompt)
+            },
+            onFillInput = { draft ->
+                richDraftText = draft
+                richDraftVersion += 1
+            },
+            revisionStore = richRevisionStore,
+            formStateStore = richFormStateStore,
+        )
+    }
+
     SpeechPlaybackHost {
         SpeechAutoReadAloud(messages = messages, isStreaming = isStreaming)
         AgentChatScaffold(
             visibleMessages = visibleMessages,
             hasMessages = visibleMessages.isNotEmpty() || hasEarlierMessages,
             scrollState = scrollState,
-            input = input,
+            input = richDraftText ?: input,
             modelPickerState = modelPickerState,
             isCompacting = isCompacting,
             isBranching = isBranching,
@@ -263,13 +290,15 @@ internal fun AgentChatBody(
             pendingImages = pendingImages,
             pendingFileReferences = pendingFileReferences,
             queuedMessages = queuedMessages,
-            inputSyncVersion = inputSyncVersion,
+            inputSyncVersion = if (richDraftText != null) richDraftVersion else inputSyncVersion,
             focusInputOnSync = focusInputOnSync,
             messageEdit = messageEdit,
+            richMarkdownHost = richMarkdownHost,
             showEmptySuggestions = !isKeyboardVisible,
             keepBottomAnchored = keepBottomAnchored,
             onBottomAnchorChanged = { keepBottomAnchored = it },
             onSubmit = { text ->
+                richDraftText = null
                 sentFromKeyboard = true
                 // 发送即重新锚定底部：用户从历史上方直接发送时，同帧内 isStreaming 与
                 // 新消息一起到位，立即回到底部并恢复后续的流式平滑跟底。
@@ -340,6 +369,7 @@ private fun AgentChatScaffold(
     inputSyncVersion: Int,
     focusInputOnSync: Boolean,
     messageEdit: MessageEditUiState?,
+    richMarkdownHost: RichMarkdownInteractionHost,
     showEmptySuggestions: Boolean,
     keepBottomAnchored: Boolean,
     onBottomAnchorChanged: (Boolean) -> Unit,
@@ -378,6 +408,9 @@ private fun AgentChatScaffold(
     modifier: Modifier = Modifier,
 ) {
     val chatBackdrop = rememberGlassBackdrop()
+    val activeTaskSnapshot = remember(visibleMessages, isStreaming) {
+        if (!isStreaming) null else extractCurrentTurnTaskListSnapshot(visibleMessages)
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -391,6 +424,7 @@ private fun AgentChatScaffold(
         bottomBar = {
             AgentChatBottomBar(
                 input = input,
+                activeTaskSnapshot = activeTaskSnapshot,
                 imeAvoidanceEnabled = !isDrawerOpen,
                 isCompacting = isCompacting,
                 contextUsage = contextUsage,
@@ -439,6 +473,7 @@ private fun AgentChatScaffold(
                         .padding(top = topInset, bottom = bottomPadding),
                 )
             } else {
+                CompositionLocalProvider(LocalRichMarkdownHost provides richMarkdownHost) {
                 AgentConversationMessages(
                     visibleMessages = visibleMessages,
                     scrollState = scrollState,
@@ -466,6 +501,7 @@ private fun AgentChatScaffold(
                     onHistoryViewportChanged = onHistoryViewportChanged,
                     modifier = Modifier.fillMaxSize(),
                 )
+                }
             }
         }
     }
@@ -1037,6 +1073,7 @@ internal fun resolveFinalResultMessageIds(
 private fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
     input: String,
+    activeTaskSnapshot: TaskListSnapshot?,
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
@@ -1096,6 +1133,14 @@ private fun AgentChatBottomBar(
                 .windowInsetsPadding(bottomBarInsets)
                 .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
         ) {
+            activeTaskSnapshot?.let { snapshot ->
+                LiveTaskProgressBar(
+                    snapshot = snapshot,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                )
+            }
             AgentChatInputBar(
                 input = input,
                 isCompacting = isCompacting,
@@ -1133,6 +1178,18 @@ private fun AgentChatBottomBar(
             )
         }
     }
+}
+
+private fun extractCurrentTurnTaskListSnapshot(
+    messages: List<AgentChatMessageUi>,
+): TaskListSnapshot? {
+    val lastUserIndex = messages.indexOfLast { it is UserMessageUi }
+    for (i in messages.lastIndex downTo (lastUserIndex + 1).coerceAtLeast(0)) {
+        val tool = messages[i] as? ToolActivityMessageUi ?: continue
+        if (tool.toolName != AgentTaskListToolCatalog.TOOL_NAME) continue
+        TaskListSnapshot.decode(tool.command)?.let { return it }
+    }
+    return null
 }
 
 private const val BOTTOM_FOLLOW_RESPONSE_SECONDS = 0.085f

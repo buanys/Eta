@@ -1,6 +1,11 @@
 package io.github.mangi.eta.ui.markdown
 
 import androidx.compose.ui.text.AnnotatedString
+import io.github.mangi.eta.ui.markdown.rich.CodeHighlightPalette
+import io.github.mangi.eta.ui.markdown.rich.CodeSyntaxHighlighter
+import io.github.mangi.eta.ui.markdown.rich.ImageGridItemSpec
+import io.github.mangi.eta.ui.markdown.rich.ImageGridSpec
+import io.github.mangi.eta.ui.markdown.rich.RichBlockParser
 import org.intellij.markdown.IElementType
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
@@ -112,12 +117,73 @@ private class BlockConverter(
         if (math != null) {
             return blockMath(math, blockOffset = node.startOffset)
         }
+        extractStandaloneImages(meaningful)?.let { grid ->
+            return MarkdownImageGrid(offset = node.startOffset, spec = grid)
+        }
         val content = inline(node.children)
         return if (content.text.isEmpty()) {
             null
         } else {
             MarkdownParagraph(node.startOffset, content.text, content.inlineMath)
         }
+    }
+
+    private fun extractStandaloneImages(meaningful: List<ASTNode>): ImageGridSpec? {
+        if (meaningful.isEmpty() || meaningful.size > 4 || meaningful.any { it.type != MarkdownElementTypes.IMAGE }) {
+            return null
+        }
+        val items = ArrayList<ImageGridItemSpec>(meaningful.size)
+        for (imgNode in meaningful) {
+            // 流式未结束或虚拟闭合尾部的不完整图片语法暂不发起图片加载。
+            if (imgNode.endOffset > originalSource.length) return null
+            val inlineLink = imgNode.child(MarkdownElementTypes.INLINE_LINK)
+            val fullRefLink = if (inlineLink == null) imgNode.child(MarkdownElementTypes.FULL_REFERENCE_LINK) else null
+            val shortRefLink = if (inlineLink == null && fullRefLink == null) {
+                imgNode.child(MarkdownElementTypes.SHORT_REFERENCE_LINK)
+            } else {
+                null
+            }
+            val rawAlt: String
+            val destination: String?
+            when {
+                inlineLink != null -> {
+                    rawAlt = inlineLink.child(MarkdownElementTypes.LINK_TEXT)?.text()
+                        ?.removeSurrounding("[", "]")?.trim().orEmpty()
+                    destination = inlineLink.child(MarkdownElementTypes.LINK_DESTINATION)?.text()
+                        ?.removeSurrounding("<", ">")?.trim()
+                }
+                fullRefLink != null -> {
+                    rawAlt = fullRefLink.child(MarkdownElementTypes.LINK_TEXT)?.text()
+                        ?.removeSurrounding("[", "]")?.trim().orEmpty()
+                    val label = fullRefLink.child(MarkdownElementTypes.LINK_LABEL)?.text()
+                    destination = if (label != null) links?.getLinkInfo(label)?.destination?.toString()?.trim() else null
+                }
+                shortRefLink != null -> {
+                    rawAlt = shortRefLink.child(MarkdownElementTypes.LINK_TEXT)?.text()
+                        ?.removeSurrounding("[", "]")?.trim().orEmpty()
+                    val label = shortRefLink.child(MarkdownElementTypes.LINK_LABEL)?.text()
+                    destination = if (label != null) links?.getLinkInfo(label)?.destination?.toString()?.trim() else null
+                }
+                else -> return null
+            }
+            val src = destination ?: return null
+            if (!isRenderableImageSource(src)) return null
+            items += ImageGridItemSpec(
+                url = src,
+                caption = rawAlt.takeIf { it.isNotEmpty() },
+            )
+        }
+        return if (items.isEmpty()) null else ImageGridSpec(title = null, items = items)
+    }
+
+    private fun isRenderableImageSource(source: String): Boolean {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+        return trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("data:image/", ignoreCase = true) ||
+            trimmed.startsWith("file://", ignoreCase = true) ||
+            trimmed.startsWith("/")
     }
 
     private fun blockMath(node: ASTNode, blockOffset: Int = node.startOffset): MarkdownBlock? {
@@ -143,6 +209,10 @@ private class BlockConverter(
     private fun codeFence(node: ASTNode): MarkdownBlock {
         val language = node.child(MarkdownTokenTypes.FENCE_LANG)
             ?.text()?.trim()?.substringBefore(' ')?.takeIf(String::isNotEmpty)
+        val fenceEnd = node.children.firstOrNull { it.type == MarkdownTokenTypes.CODE_FENCE_END }
+        // StreamingGfmProjection 会在虚拟闭合时把闭合围栏追加在 originalSource.length 之后，
+        // 借此可直接区分“模型已真实闭合围栏”与“仍在流式输出的未闭合围栏”。
+        val isReallyClosed = fenceEnd != null && fenceEnd.endOffset <= originalSource.length
         val body = StringBuilder()
         var inBody = false
         for (child in node.children) {
@@ -153,7 +223,49 @@ private class BlockConverter(
             }
         }
         if (body.endsWith('\n')) body.setLength(body.length - 1)
-        return MarkdownCode(node.startOffset, language, AnnotatedString(body.toString()))
+        val rawBody = body.toString()
+
+        if (RichBlockParser.isMermaidFence(language)) {
+            return MarkdownMermaid(
+                offset = node.startOffset,
+                spec = RichBlockParser.parseMermaid(rawBody),
+                isStreamingOpen = !isReallyClosed,
+            )
+        }
+
+        if (RichBlockParser.isRichJsonFence(language)) {
+            if (!isReallyClosed) {
+                return MarkdownRichPlaceholder(
+                    offset = node.startOffset,
+                    kindLabel = RichBlockParser.placeholderLabelFor(language),
+                    rawPreview = rawBody,
+                )
+            }
+            when (RichBlockParser.normalizeLanguage(language)) {
+                "eta-chart", "chart" -> RichBlockParser.parseChart(rawBody)?.let {
+                    return MarkdownChart(node.startOffset, it)
+                }
+                "eta-gallery", "eta-images" -> RichBlockParser.parseImageGrid(rawBody)?.let {
+                    return MarkdownImageGrid(node.startOffset, it)
+                }
+                "eta-task", "eta-status" -> RichBlockParser.parseTaskStatus(rawBody)?.let {
+                    return MarkdownTaskCard(node.startOffset, it)
+                }
+                "eta-ui", "eta-form" -> RichBlockParser.parseInteractiveUi(rawBody)?.let {
+                    return MarkdownInteractiveUi(node.startOffset, it)
+                }
+                "eta-doc", "eta-writing", "eta-document" -> RichBlockParser.parseDocumentBlock(rawBody)?.let {
+                    return MarkdownDocumentCard(node.startOffset, it)
+                }
+            }
+        }
+
+        val highlighted = CodeSyntaxHighlighter.highlight(
+            code = rawBody,
+            language = language,
+            palette = CodeHighlightPalette.forTheme(style.isDark),
+        )
+        return MarkdownCode(node.startOffset, language, highlighted)
     }
 
     private fun indentedCode(node: ASTNode): MarkdownBlock {
@@ -165,7 +277,12 @@ private class BlockConverter(
                 }
             }
         }.trimEnd('\n')
-        return MarkdownCode(node.startOffset, language = null, text = AnnotatedString(body))
+        val codeHighlighted = CodeSyntaxHighlighter.highlight(
+            code = body,
+            language = null,
+            palette = CodeHighlightPalette.forTheme(style.isDark),
+        )
+        return MarkdownCode(node.startOffset, language = null, text = codeHighlighted)
     }
 
     private fun alert(node: ASTNode): MarkdownBlock {
@@ -340,7 +457,15 @@ internal fun List<MarkdownBlock>.revealKeys(): Set<RevealBlockKey> = buildSet {
             is MarkdownAlert -> block.blocks.forEach(::collect)
             is MarkdownList -> block.items.forEach { item -> item.blocks.forEach(::collect) }
             is MarkdownTable -> (block.header + block.rows.flatten()).forEach(::collect)
-            is MarkdownRule -> Unit
+            is MarkdownRule,
+            is MarkdownMermaid,
+            is MarkdownChart,
+            is MarkdownImageGrid,
+            is MarkdownTaskCard,
+            is MarkdownRichPlaceholder,
+            is MarkdownInteractiveUi,
+            is MarkdownDocumentCard,
+            -> Unit
         }
     }
     this@revealKeys.forEach(::collect)
@@ -356,7 +481,15 @@ private fun List<MarkdownBlock>.firstRevealKey(): RevealBlockKey? = asSequence()
             is MarkdownAlert -> block.blocks.firstRevealKey()
             is MarkdownList -> block.items.firstOrNull()?.markerRevealKey
             is MarkdownTable -> block.header.firstOrNull { it.text.isNotEmpty() }?.revealKey
-            is MarkdownRule -> null
+            is MarkdownRule,
+            is MarkdownMermaid,
+            is MarkdownChart,
+            is MarkdownImageGrid,
+            is MarkdownTaskCard,
+            is MarkdownRichPlaceholder,
+            is MarkdownInteractiveUi,
+            is MarkdownDocumentCard,
+            -> null
         }
     }
     .firstOrNull()

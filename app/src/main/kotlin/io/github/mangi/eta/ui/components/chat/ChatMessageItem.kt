@@ -130,8 +130,11 @@ import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.iconForTool
 import io.github.mangi.eta.ui.components.label
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import io.github.mangi.eta.ui.markdown.rich.LocalMarkdownMessageId
 
 private val chatImageBitmapCache = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap): Int =
@@ -147,32 +150,81 @@ internal fun rememberDataUrlBitmap(dataUrl: String): ImageBitmap? =
  * - `data:image/...;base64,...` 同步命中/写入 LRU 缓存，保持现有用户预览图零首帧闪烁；
  * - 本地原图文件（含 AI 生图 1K~4K 高清图）在 IO 线程按 [maxDimensionPx] 采样解码，避免主线程卡顿与 OOM。
  */
+internal sealed interface ChatImageLoadState {
+    data object Loading : ChatImageLoadState
+    data class Loaded(val bitmap: ImageBitmap) : ChatImageLoadState
+    data object Failed : ChatImageLoadState
+}
+
 @Composable
 internal fun rememberChatImageBitmap(
     source: String,
     maxDimensionPx: Int = 1600,
-): ImageBitmap? {
+): ImageBitmap? =
+    (rememberChatImageState(source = source, maxDimensionPx = maxDimensionPx) as? ChatImageLoadState.Loaded)?.bitmap
+
+/**
+ * 三态图片解码器（Loading / Loaded / Failed）。
+ * 相比原先只返回 Bitmap 的版本，多了一条网络分支与重试出口——富渲染的图集卡需要区分
+ * 「还在加载」和「加载失败」，否则占位与空态分不出来。
+ */
+@Composable
+internal fun rememberChatImageState(
+    source: String,
+    maxDimensionPx: Int = 1600,
+    retryNonce: Int = 0,
+): ChatImageLoadState {
     val cacheKey = remember(source, maxDimensionPx) { "$maxDimensionPx|$source" }
-    val cached = remember(cacheKey) {
-        chatImageBitmapCache.get(cacheKey)
-            ?: if (source.startsWith("data:", ignoreCase = true)) {
-                decodeDataUrlBitmap(source)?.also { chatImageBitmapCache.put(cacheKey, it) }
-            } else {
-                null
+    val initialState = remember(cacheKey, retryNonce) {
+        if (source.isBlank()) {
+            ChatImageLoadState.Failed
+        } else if (retryNonce == 0) {
+            val cached = chatImageBitmapCache.get(cacheKey)
+                ?: if (source.startsWith("data:", ignoreCase = true)) {
+                    decodeDataUrlBitmap(source)?.also { chatImageBitmapCache.put(cacheKey, it) }
+                } else {
+                    null
+                }
+            when {
+                cached != null -> ChatImageLoadState.Loaded(cached)
+                source.startsWith("data:", ignoreCase = true) -> ChatImageLoadState.Failed
+                else -> ChatImageLoadState.Loading
             }
-    }
-    var asyncBitmap by remember(cacheKey) { mutableStateOf(cached) }
-    LaunchedEffect(cacheKey) {
-        if (asyncBitmap != null || source.isBlank() || source.startsWith("data:", ignoreCase = true)) return@LaunchedEffect
-        val decoded = withContext(Dispatchers.IO) {
-            decodeLocalFileBitmap(source, maxDimensionPx)
+        } else {
+            if (source.startsWith("data:", ignoreCase = true)) {
+                decodeDataUrlBitmap(source)?.let {
+                    chatImageBitmapCache.put(cacheKey, it)
+                    ChatImageLoadState.Loaded(it)
+                } ?: ChatImageLoadState.Failed
+            } else {
+                ChatImageLoadState.Loading
+            }
         }
-        if (decoded != null) {
+    }
+    var state by remember(cacheKey, retryNonce) { mutableStateOf(initialState) }
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(cacheKey, retryNonce) {
+        if (state !is ChatImageLoadState.Loading) return@LaunchedEffect
+        val decoded = if (ChatNetworkImageLoader.isHttpUrl(source)) {
+            ChatNetworkImageLoader.loadBitmap(
+                context = appContext,
+                url = source,
+                maxDimensionPx = maxDimensionPx,
+                forceRefresh = retryNonce > 0,
+            )
+        } else {
+            withContext(Dispatchers.IO) {
+                decodeLocalFileBitmap(source, maxDimensionPx)
+            }
+        }
+        state = if (decoded != null) {
             chatImageBitmapCache.put(cacheKey, decoded)
-            asyncBitmap = decoded
+            ChatImageLoadState.Loaded(decoded)
+        } else {
+            ChatImageLoadState.Failed
         }
     }
-    return asyncBitmap
+    return state
 }
 
 internal fun decodeDataUrlBitmap(dataUrl: String): ImageBitmap? {
@@ -892,23 +944,27 @@ private fun AgentMessageBlock(
                 )
             }
             streamingState != null && !revealComplete -> {
-                StreamingMarkdown(
-                    state = streamingState,
-                    content = message.content,
-                    isStreaming = message.isStreaming,
-                    tone = MarkdownTone.Answer,
-                    onRevealCompleteChange = { streamingRevealComplete = it },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            message.renderMarkdown -> {
-                SelectionContainer {
-                    StaticMarkdown(
+                CompositionLocalProvider(LocalMarkdownMessageId provides message.id) {
+                    StreamingMarkdown(
+                        state = streamingState,
                         content = message.content,
+                        isStreaming = message.isStreaming,
                         tone = MarkdownTone.Answer,
-                        parsed = completedDocument,
+                        onRevealCompleteChange = { streamingRevealComplete = it },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+            message.renderMarkdown -> {
+                CompositionLocalProvider(LocalMarkdownMessageId provides message.id) {
+                    SelectionContainer {
+                        StaticMarkdown(
+                            content = message.content,
+                            tone = MarkdownTone.Answer,
+                            parsed = completedDocument,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
             message.content.isNotBlank() -> {

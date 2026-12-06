@@ -1,6 +1,8 @@
 # Eta 项目指南
 
 > 给接手这个仓库的 agent 看。用户是逻辑型思维，下面「工作方式」那一节比技术细节更重要。
+>
+> 先读项目文档目录的 `ETA总模型.md` 建立全局印象，再回来看这份规则。
 
 ---
 
@@ -16,7 +18,14 @@
 4. **模型放在项目文档目录**，不要散在对话里。当前的设计文档在 `/storage/emulated/0/eta/eta单对话助理/`。
 5. **每个功能块配一份进度文档**。模型写完就建，不要等做到一半才补。
    放在模型文档旁边，文件名 `进度对照与追踪.md` 或 `<功能块>-进度.md`。
-6. **进度文档的规矩**：
+6. **遇到不对的现象，先取证，不许猜。**
+
+   - 界面 / 渲染问题：先装**可见探针**，把尺寸、状态、错误直接打在屏幕上，拿到真实数字再改。一次只改一个变量，改完要能说清哪个数字变了。
+   - 逻辑问题：先加日志或写复现用例，看到失败再动手。
+   - 外部行为不确定（WebView 设置、系统 API、第三方库）：先查官方文档或源码，不凭印象。
+   - 猜着改的代价是来回几轮，每次都要用户装包截图；取证一次就够。
+   - 每次使用探针或者以某种方式取证之后，获得了可靠证据，修复问题之后必须清楚干净探针相关代码，以保证项目的干净
+7. **进度文档的规矩**：
    - 任务拆到可验收的粒度，一条能说清「做完了长什么样」
    - 状态只有四种：`⬜ 未开始`、`🚧 进行中`、`✅ 已完成`、`⏭ 已跳过`
    - 标 ✅ 必须同时给证据：commit 号、编译结果、测试名、截图、数据库查询
@@ -53,13 +62,45 @@ app/src/main/kotlin/io/github/mangi/eta/
 │   ├── db/             Entity + Dao
 │   ├── repository/     仓库
 │   └── trace/          轨迹存储
-├── hook/               系统 hook，按 OS 分（hyperos / coloros / google / oplus）
+├── hook/               系统 hook，按平台分（hyperos / system / colordirect / aimemory / google / support）
 └── ui/                 界面
 ```
 
 ---
 
-## 三、构建与验证
+## 三、运行时骨架
+
+三个入口共用一条执行路径，分叉只有一个点：
+
+```
+App / 语音 / 定时
+   └─ AgentRuntimeClient ──Messenger+Bundle──> AgentRuntimeService
+        → RuntimeRunRegistry（准入：最多 8 个 run，同会话严格串行）
+        → AgentRuntimeRunExecutor（每个 run 一条裸线程）
+        → AgentModelClient + AgentLoop + 工具
+        → 终态先落 outbox，入口落库后 ACK 才删
+```
+
+**三处不许绕开**：
+
+- 按入口分叉行为 → 只改 `AgentRunProfile.resolve(source)`，别在 executor 里加 if。
+- 改对话消息 → 只有 `AgentContextSession` 能改 `messages`，其他任何地方只读。
+- 加工具 → 见下面四条。
+
+**加一个工具要同步四处**：
+
+1. `agent/model/catalog/AgentXxxToolCatalog.kt` 定义 schema，并在 `AgentToolCatalog.build` 里装配
+2. `AgentToolRequirements` 声明权限档（Root / 无障碍 / GUI / 需观察），否则能力投影会漏掉或错放
+3. `AgentLocalTools` 加执行分支
+4. `AgentTraceFormatter.summarizeArguments` 加参数摘要——**最容易漏**，漏了轨迹里只显示「准备执行」加空内容，用户看不出模型到底传了什么
+
+目录运行时只增不减：定下来之后不要中途改，否则前缀缓存整段失效。
+
+全局理解（进程 / run / 上下文 / 能力 / 数据 / 死代码）见 `ETA总模型.md`。
+
+---
+
+## 四、构建与验证
 
 ```sh
 ./gradlew :app:assembleDebug            # 打 debug 包
@@ -86,16 +127,20 @@ app/src/main/kotlin/io/github/mangi/eta/
 
 ---
 
-## 四、数据库
+## 五、数据库
 
-当前版本 **33**，迁移链：
+当前版本 **35**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
 
 ```
 30 → 31   conversation_messages.sources_json（上游）
 31 → 32   usage_events（用量统计）
 32 → 33   trace_spans / trace_golden_paths（轨迹）
           + 幂等补齐旧库缺失的 sources_json
+33 → 34   空迁移。记忆条目化原本计划进主库，后改到独立 memory.db
+34 → 35   删掉 v34 可能残留的 memory_entries / memory_audit / memory_fts
 ```
+
+共 21 张表，`<6` 的老库走 `fallbackToDestructiveMigration` 直接清空（历史包袱，不是设计）。
 
 **加表或加列前先看这条链**，版本号一旦被占用不能复用。曾经因为上游和本地同时占用 v31 出过一次事故，补偿迁移就是那次留下的。
 
@@ -122,7 +167,7 @@ pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只�
 
 ---
 
-## 五、命名约定
+## 六、命名约定
 
 `agent/` 下 92 个类以 `Agent` 开头，这是主流。领域子包用自己的前缀（`Skill*`、`Speech*`、`Scheduled*`、`Mcp*`）。
 
@@ -151,23 +196,27 @@ pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只�
 
 ---
 
-## 六、几条硬约束
+## 七、几条硬约束
 
 - **`core/` 是对外契约层**（trace、日志），改它的接口前先确认所有调用方。
-- **工具 schema 是每轮固定开销**：125 个工具约 21K token，改 schema 前先想清楚。
+- **工具 schema 是每轮固定开销**：实测 124 个工具 60,526 字符 / 约 21.8K token（无 Root 74 个 15K、最小配置 46 个 6.3K）。改 schema 前先想清楚，回归看 `build/tool-schema-size.txt`。
 - **前缀缓存按字节匹配**：任何让系统提示或工具目录在会话中途变化的改动，都会废掉整段缓存。
 - **记忆分作用域**：`main` / `assistant` / `roleplay:<id>`，查询必须带 scope，不能靠调用方自觉。
-- **Xposed hook 按 OS 分目录**，新增平台照 `hook/hyperos` 的结构来。
+- **Xposed hook 按平台与目标分目录**（`hyperos` / `system` / `colordirect` / `aimemory` / `google` / `support`），新增平台照 `hook/hyperos` 的结构来。
+- **数据层大多是软关联**：真外键只有四组——消息/checkpoint 挂会话、run 事件挂 run、模型挂服务商、执行记录挂定时任务。`usage_events.conversation_id`、`agent_text_chunks.owner_id`、`trace_*` 全是字符串软关联，删数据时要自己维护一致。大文本走 `agent_text_chunks` 旁路（主表只存 `@ref:count:length`），靠每张 owner 表的 `AFTER DELETE` 触发器清理——**加新的 owner 表必须同时加触发器**（`EtaDatabase.createTextChunkCleanup`）。
+- **备份是窄口子**：`EtaBackupRepository` 只覆盖服务商、模型、会话、消息、checkpoint、主 `MEMORY.md`、角色库。**不含 `memory.db`**、用量、轨迹、定时任务、MCP、技能开关、通知历史。换机时条目化记忆会全丢。
+- **这些是死代码，别当成能用**：`TraceRepository.learnGoldenPath` 无调用方（`trace_golden_paths` 恒空，对比恒返回 null）、`TraceRepository.prune` 无调用方（30 天保留没生效）、`AgentRunProfile.contextProfile` / `toolProfile` 无人读取、`BrowserPayloadLimiter` 的 `content_source` / `network_policy` / `risk_challenge` 从没被写过。
 
 ---
 
-## 七、当前重点
+## 八、当前重点
 
 上下文管理与语音助理的单窗口改造。
 
 设计文档：`/storage/emulated/0/eta/eta单对话助理/`
 
 ```
+ETA总模型.md         ← 先看这份：全局地图，进程/run/上下文/能力/数据/死代码
 项目方案设计.md      方向与取舍
 项目总ADR.md         架构决策记录
 上下文组成结构.md    分层与流转
@@ -176,6 +225,7 @@ pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只�
 记忆模型.md          条目化记忆的完整设计
 原生助理设计.md      独立边界（共用内核、策略独立）
 架构对照.md          现状 → 目标
+浏览器-现状盘点.md   浏览器能力的事实清单（不是设计）
 进度对照与追踪.md    做到哪了，验证过没有
 ```
 

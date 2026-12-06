@@ -2,6 +2,12 @@ package io.github.mangi.eta.ui.markdown
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.AnnotatedString
+import io.github.mangi.eta.ui.markdown.rich.ChartBlockSpec
+import io.github.mangi.eta.ui.markdown.rich.DocumentBlockSpec
+import io.github.mangi.eta.ui.markdown.rich.ImageGridSpec
+import io.github.mangi.eta.ui.markdown.rich.InteractiveUiSpec
+import io.github.mangi.eta.ui.markdown.rich.MermaidBlockSpec
+import io.github.mangi.eta.ui.markdown.rich.TaskStatusSpec
 import io.ratex.DisplayList
 
 /**
@@ -129,3 +135,40 @@ internal data class MarkdownTableCell(
 internal enum class MarkdownColumnAlign { Start, Center, End }
 
 internal data class MarkdownRule(override val offset: Int) : MarkdownBlock
+
+internal data class MarkdownMermaid(
+    override val offset: Int,
+    val spec: MermaidBlockSpec,
+    val isStreamingOpen: Boolean = false,
+) : MarkdownBlock
+
+internal data class MarkdownChart(
+    override val offset: Int,
+    val spec: ChartBlockSpec,
+) : MarkdownBlock
+
+internal data class MarkdownImageGrid(
+    override val offset: Int,
+    val spec: ImageGridSpec,
+) : MarkdownBlock
+
+internal data class MarkdownTaskCard(
+    override val offset: Int,
+    val spec: TaskStatusSpec,
+) : MarkdownBlock
+
+internal data class MarkdownRichPlaceholder(
+    override val offset: Int,
+    val kindLabel: String,
+    val rawPreview: String,
+) : MarkdownBlock
+
+internal data class MarkdownInteractiveUi(
+    override val offset: Int,
+    val spec: InteractiveUiSpec,
+) : MarkdownBlock
+
+internal data class MarkdownDocumentCard(
+    override val offset: Int,
+    val spec: DocumentBlockSpec,
+) : MarkdownBlock
