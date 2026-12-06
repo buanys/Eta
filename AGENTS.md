@@ -109,6 +109,7 @@ App / 语音 / 定时
 ```
 
 - **`local.properties` 必须有** `sdk.dir=/data/data/com.termux/files/home/android-sdk`，否则报 SDK not found。
+- **改 `assets/mermaid/mermaid_preview.html` 之后必须跑** `scripts/check-mermaid-js.sh`。这个文件是纯文本资源，Kotlin 编译器看不见，改坏了不会编译失败，只会让 WebView 里整段脚本解析失败——表现为图空白且没有任何报错。脚本用 esprima 真解析一遍；首次使用需 `python3 -m venv .venv-jscheck && .venv-jscheck/bin/pip install esprima`。
 - 打包后用 `apksigner` 签名，keystore 在 `~/eta-release.jks`。debug 包用 debug keystore，两者不能互相覆盖安装。
 - 真机验证优先于一切静态检查。
 
