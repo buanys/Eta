@@ -98,12 +98,15 @@ editable: true
 
 ## 6. 流程图 —— `mermaid`
 
-```
-mermaid
+围栏语言写 `mermaid`，不要把 `mermaid` 这个词放进正文第一行（放进去会被当成语句，整张图渲染失败）：
+
+````
+```mermaid
 flowchart LR
   A[模型] --> B[工具层]
   B --> C[执行器]
 ```
+````
 
 支持 `flowchart`/`graph`、`sequenceDiagram`、`classDiagram`、`stateDiagram`、`erDiagram`、`gantt`、`pie`、`mindmap`。渲染用本地离线引擎，可以全屏看。
 

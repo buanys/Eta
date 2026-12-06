@@ -83,6 +83,8 @@
             let renderCounter = 0;
 
             function showError(message) {
+
+            function showError(message) {
                 const diagramEl = document.getElementById("diagram");
                 const errorEl = document.getElementById("error");
                 if (diagramEl) diagramEl.innerHTML = "";
@@ -92,9 +94,18 @@
                 }
             }
 
+            // 有些 WebView 里 `100vh` 拿不到真实视口（实测视口 825，容器只长到 236），
+            // 所以直接用 innerHeight 把 stage 撑满，不依赖 vh。
+            function applyViewportHeight() {
+                const stage = document.getElementById("stage");
+                if (stage) stage.style.minHeight = window.innerHeight + "px";
+            }
+            window.addEventListener("resize", applyViewportHeight);
+
             window.renderMermaid = async function (code, isDark) {
                 const diagramEl = document.getElementById("diagram");
                 const errorEl = document.getElementById("error");
+                applyViewportHeight();
                 document.body.classList.toggle("dark", Boolean(isDark));
                 if (errorEl) {
                     errorEl.style.display = "none";

@@ -225,10 +225,15 @@ private class BlockConverter(
         if (body.endsWith('\n')) body.setLength(body.length - 1)
         val rawBody = body.toString()
 
-        if (RichBlockParser.isMermaidFence(language)) {
+        // 容错：模型或用户有时会把 mermaid 写成裸围栏、把 "mermaid" 放在正文第一行，
+        // 这时 language 是空的，不能因此退化成普通代码块。
+        val firstLine = rawBody.lineSequence().firstOrNull()?.trim().orEmpty()
+        val implicitMermaid = language.isNullOrBlank() && firstLine.equals("mermaid", ignoreCase = true)
+        if (RichBlockParser.isMermaidFence(language) || implicitMermaid) {
+            val diagramSource = if (implicitMermaid) rawBody.substringAfter('\n', "") else rawBody
             return MarkdownMermaid(
                 offset = node.startOffset,
-                spec = RichBlockParser.parseMermaid(rawBody),
+                spec = RichBlockParser.parseMermaid(diagramSource),
                 isStreamingOpen = !isReallyClosed,
             )
         }
