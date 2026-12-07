@@ -41,6 +41,23 @@ internal object PersonaHints {
         return trimmed.length <= 4
     }
 
+    /** 标题归一：只留字母与数字，用来判断两句话是不是同一件事。 */
+    fun normalizeTitle(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
+
+    /**
+     * 两句话是不是同一件事：短的被长的包含到八成以上就算。
+     *
+     * 「想养只猫」与「养猫」是同一件事，「想养猫」与「想养狗」不是——
+     * 用字符集合的交集占比判断，比子串匹配宽容，比编辑距离便宜。
+     */
+    fun similarTitle(left: String, right: String): Boolean {
+        val a = normalizeTitle(left).toSet()
+        val b = normalizeTitle(right).toSet()
+        if (a.isEmpty() || b.isEmpty()) return false
+        val shared = a.intersect(b).size
+        return shared.toDouble() / minOf(a.size, b.size) >= 0.8
+    }
+
     /** 把状态、习惯表达、纠偏标记、自主档位合成一行。空表示中性。 */
     fun compose(
         stateHint: String,

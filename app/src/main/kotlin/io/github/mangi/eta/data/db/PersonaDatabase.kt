@@ -24,8 +24,9 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         PersonaExpressionEntity::class,
         PersonaEventEntity::class,
         PersonaLifeEntity::class,
+        PersonaThreadEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 internal abstract class PersonaDatabase : RoomDatabase() {
@@ -44,7 +45,7 @@ internal abstract class PersonaDatabase : RoomDatabase() {
         private fun build(context: Context): PersonaDatabase =
             Room.databaseBuilder(context, PersonaDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         /**
@@ -55,6 +56,33 @@ internal abstract class PersonaDatabase : RoomDatabase() {
          */
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /**
+         * v3 → v4：进行中的事。
+         *
+         * 单独一张表而不是塞进 life JSON：这些条目会被单独查询（到期、按 owner），
+         * 也需要单独的索引；JSON 里翻找是给自己找麻烦。
+         */
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV4(connection)
+        }
+
+        internal fun migrateToV4(connection: SQLiteConnection) {
+            connection.exec(
+                "CREATE TABLE IF NOT EXISTS `persona_threads` (" +
+                    "`id` TEXT NOT NULL, `title` TEXT NOT NULL, `stage` TEXT NOT NULL DEFAULT '', " +
+                    "`owner` TEXT NOT NULL DEFAULT 'user', `next_check_at` INTEGER NOT NULL DEFAULT 0, " +
+                    "`last_asked_at` INTEGER NOT NULL DEFAULT 0, `status` TEXT NOT NULL DEFAULT 'open', " +
+                    "`created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_persona_threads_status_next_check_at` " +
+                    "ON `persona_threads` (`status`, `next_check_at`)",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_persona_threads_owner` ON `persona_threads` (`owner`)",
+            )
         }
 
         /**

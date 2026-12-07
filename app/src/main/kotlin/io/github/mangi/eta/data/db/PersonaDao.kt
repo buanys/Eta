@@ -46,6 +46,29 @@ internal interface PersonaDao {
     @Upsert
     suspend fun upsertLife(life: PersonaLifeEntity)
 
+    // ---- 进行中的事 ----
+
+    @Query("SELECT * FROM persona_threads WHERE status = 'open' AND owner = :owner ORDER BY next_check_at ASC")
+    suspend fun openThreads(owner: String): List<PersonaThreadEntity>
+
+    @Query("SELECT * FROM persona_threads WHERE status = 'open' ORDER BY updated_at DESC LIMIT :limit")
+    suspend fun activeThreads(limit: Int): List<PersonaThreadEntity>
+
+    @Query("SELECT * FROM persona_threads ORDER BY updated_at DESC LIMIT :limit")
+    suspend fun threads(limit: Int): List<PersonaThreadEntity>
+
+    @Query("SELECT * FROM persona_threads WHERE id = :id")
+    suspend fun thread(id: String): PersonaThreadEntity?
+
+    @Upsert
+    suspend fun upsertThread(thread: PersonaThreadEntity)
+
+    @Query("UPDATE persona_threads SET last_asked_at = :now, next_check_at = :next WHERE id = :id")
+    suspend fun markThreadAsked(id: String, now: Long, next: Long)
+
+    @Query("UPDATE persona_threads SET status = :status, updated_at = :now WHERE id = :id")
+    suspend fun setThreadStatus(id: String, status: String, now: Long)
+
     // ---- 表达库（P1 使用，表在 v1 就位，避免再加一次迁移） ----
 
     @Insert

@@ -2,6 +2,7 @@ package io.github.mangi.eta.data.db
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -91,7 +92,32 @@ internal data class PersonaEventEntity(
 )
 
 /**
- * 一条命的状态：整块 JSON 一行。
+ * 进行中的事：对方生活里那些有「后来呢」的事，以及它自己在追的事。
+ *
+ * 这是「接得上」的全部来源——记住事实很容易，记住「面试在下周三」「猫的事还没定」
+ * 才是活人。`nextCheckAt` 到期才会被拿出来问，问过就推到下一个窗口，不会反复念叨。
+ */
+@Entity(
+    tableName = "persona_threads",
+    indices = [Index(value = ["status", "next_check_at"]), Index(value = ["owner"])],
+)
+internal data class PersonaThreadEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    /** 当前进展的一句话；空表示刚开。 */
+    val stage: String = "",
+    /** user：对方的事；self：它自己在追的事。 */
+    val owner: String = "user",
+    /** 到期才值得问一句；0 表示不问。 */
+    @ColumnInfo(name = "next_check_at") val nextCheckAt: Long = 0,
+    @ColumnInfo(name = "last_asked_at") val lastAskedAt: Long = 0,
+    /** open | done | dropped */
+    val status: String = "open",
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+/** 一条命的状态：整块 JSON 一行。
  *
  * 不摊成列，是因为这一层会一直长（心情、关系、日程、预算、会话摘要、提出去的话）；
  * JSON 里加字段只要给默认值，旧数据读出来自动补齐。历史不靠这行，靠事件流。
