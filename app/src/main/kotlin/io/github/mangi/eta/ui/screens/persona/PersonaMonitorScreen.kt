@@ -204,10 +204,18 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
                                 .map { it.trim() }.filter { it.isNotEmpty() }
                             if (traits.isNotEmpty()) {
                                 val json = PersonaProfile.encode(
-                                    traits,
-                                    card.voice,
-                                    boundaries,
-                                    card.traits5,
+                                    traits = traits,
+                                    voice = card.voice,
+                                    boundaries = boundaries,
+                                    traits5 = card.traits5,
+                                    name = card.name,
+                                    origin = card.origin,
+                                    likes = card.likes,
+                                    dislikes = card.dislikes,
+                                    topics = card.topics,
+                                    habits = card.habits,
+                                    scenes = card.scenes,
+                                    address = card.address,
                                 )
                                 scope.launch {
                                     withContext(Dispatchers.IO) { repository().updateProfile(json) }
@@ -781,22 +789,41 @@ private fun PersonaCardSection(
         return
     }
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = card.traits.joinToString("、"), style = MiuixTheme.textStyles.body1)
-            if (card.voice.isNotBlank()) {
+        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (card.name.isNotBlank()) {
+                Text(text = card.name, style = MiuixTheme.textStyles.title3)
+            }
+            if (card.origin.isNotBlank()) {
                 Text(
-                    text = stringResource(R.string.persona_card_voice_label, card.voice),
+                    text = card.origin,
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
-            card.boundaries.forEach { line ->
-                Text(
-                    text = "· $line",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
+            CardLines(stringResource(R.string.persona_card_traits_label), card.traits.joinToString("、"))
+            CardLines(stringResource(R.string.persona_card_voice_label_plain), card.voice)
+            CardLines(stringResource(R.string.persona_card_likes), card.likes.joinToString("、"))
+            CardLines(stringResource(R.string.persona_card_dislikes), card.dislikes.joinToString("、"))
+            CardLines(stringResource(R.string.persona_card_topics), card.topics.joinToString("、"))
+            CardLines(stringResource(R.string.persona_card_habits), card.habits.joinToString("、"))
+            if (card.address.isNotBlank()) {
+                CardLines(stringResource(R.string.persona_card_address), card.address)
             }
+            val sceneLabels = listOf(
+                "praise" to R.string.persona_card_scene_praise,
+                "rebuke" to R.string.persona_card_scene_rebuke,
+                "late_night" to R.string.persona_card_scene_night,
+                "busy" to R.string.persona_card_scene_busy,
+            )
+            sceneLabels.forEach { (key, label) ->
+                card.scenes[key]?.takeIf { it.isNotBlank() }?.let { value ->
+                    CardLines(stringResource(label), value)
+                }
+            }
+            CardLines(
+                stringResource(R.string.persona_card_boundaries_label),
+                card.boundaries.joinToString("\n"),
+            )
             Text(
                 text = stringResource(R.string.action_edit),
                 style = MiuixTheme.textStyles.body2,
@@ -804,6 +831,20 @@ private fun PersonaCardSection(
                 modifier = Modifier.clickable { onEdit() }.padding(vertical = 4.dp),
             )
         }
+    }
+}
+
+/** 卡里的一段：小标题 + 一行内容。 */
+@Composable
+private fun CardLines(label: String, value: String) {
+    if (value.isBlank()) return
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Text(text = value, style = MiuixTheme.textStyles.body2)
     }
 }
 

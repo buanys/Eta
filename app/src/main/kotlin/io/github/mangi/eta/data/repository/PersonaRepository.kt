@@ -42,10 +42,18 @@ internal class PersonaRepository(
 
     suspend fun identityBlock(): String = PersonaProfile.render(profileJson())
 
-    /** 当前人格卡原文；没有或损坏时写入默认卡再返回。 */
+    /** 当前人格卡原文；没有、损坏或缺字段时补齐后写回。 */
     suspend fun profileJson(): String {
-        val stored = dao.profile()
-        if (stored != null && PersonaProfile.isValid(stored.json)) return stored.json
+        val stored = dao.profile()?.json
+        if (stored != null && PersonaProfile.isValid(stored)) {
+            // 老卡只写了性格和底线，把缺的那几段用默认补上，不覆盖用户改过的内容。
+            val upgraded = PersonaProfile.upgrade(stored)
+            if (upgraded != null) {
+                dao.upsertProfile(PersonaProfileEntity(json = upgraded, updatedAt = clock()))
+                return upgraded
+            }
+            return stored
+        }
         val seed = PersonaProfile.DEFAULT_JSON
         dao.upsertProfile(PersonaProfileEntity(json = seed, updatedAt = clock()))
         return seed

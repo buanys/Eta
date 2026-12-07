@@ -37,9 +37,16 @@ internal class PersonaLifeClient(
 
     data class GrowthProposal(val trait: String, val delta: Double, val because: String)
 
-    /** 这一周的事 → 五个维度的微小变化；每条必须带原因。 */
-    suspend fun growth(days: List<String>, reactions: List<String>): List<GrowthProposal> {
-        if (days.isEmpty()) return emptyList()
+    data class CardItem(val kind: String, val value: String, val because: String)
+
+    data class GrowthOutcome(
+        val traits: List<GrowthProposal> = emptyList(),
+        val items: List<CardItem> = emptyList(),
+    )
+
+    /** 这一周的事 → 五个维度的微小变化 + 卡里新增的喜欢/讨厌/在意；每条必须带原因。 */
+    suspend fun growth(days: List<String>, reactions: List<String>): GrowthOutcome {
+        if (days.isEmpty()) return GrowthOutcome()
         val payload = buildString {
             append("【这一周的日子】\n")
             days.take(7).forEach { append("- ").append(it).append('\n') }
@@ -48,18 +55,28 @@ internal class PersonaLifeClient(
                 reactions.take(12).forEach { append("- ").append(it).append('\n') }
             }
         }
-        val reply = call(GROWTH_PROMPT, payload) ?: return emptyList()
-        val json = jsonOf(reply) ?: return emptyList()
-        val changes = json.optJSONArray("changes") ?: return emptyList()
-        return (0 until changes.length()).mapNotNull { index ->
-            val item = changes.optJSONObject(index) ?: return@mapNotNull null
+        val reply = call(GROWTH_PROMPT, payload) ?: return GrowthOutcome()
+        val json = jsonOf(reply) ?: return GrowthOutcome()
+        val traits = (0 until (json.optJSONArray("changes")?.length() ?: 0)).mapNotNull { index ->
+            val item = json.optJSONArray("changes")?.optJSONObject(index) ?: return@mapNotNull null
             val trait = item.optString("trait").trim().lowercase()
             val delta = item.optDouble("delta", 0.0)
             val because = item.optString("because").trim().take(40)
             if (trait.isBlank() || because.isBlank()) return@mapNotNull null
             GrowthProposal(trait, delta, because)
         }
+        val items = (0 until (json.optJSONArray("items")?.length() ?: 0)).mapNotNull { index ->
+            val item = json.optJSONArray("items")?.optJSONObject(index) ?: return@mapNotNull null
+            val kind = item.optString("kind").trim().lowercase()
+            val value = item.optString("value").trim().take(20)
+            val because = item.optString("because").trim().take(40)
+            if (kind !in CARD_KINDS || value.isBlank() || because.isBlank()) return@mapNotNull null
+            CardItem(kind, value, because)
+        }.take(2)
+        return GrowthOutcome(traits, items)
     }
+
+    private val CARD_KINDS = setOf("like", "dislike", "topic")
 
     /**
      * 想不想现在开口、开什么口。
@@ -165,13 +182,14 @@ internal class PersonaLifeClient(
         """.trimIndent()
 
         val GROWTH_PROMPT = """
-            看这一周发生的事，说说她哪几个性格维度该动一点点。只输出 JSON：
-            {"changes":[{"trait":"o|c|e|a|n","delta":0.02,"because":"因为哪件具体的事"}]}
+            看这一周发生的事，说说她哪几个性格维度该动一点点，卡里该多出哪几样东西。只输出 JSON：
+            {"changes":[{"trait":"o|c|e|a|n","delta":0.02,"because":"因为哪件具体的事"}],
+             "items":[{"kind":"like|dislike|topic","value":"不超过10字","because":"因为哪件具体的事"}]}
             o 开放、c 较真、e 外向、a 随和、n 敏感。delta 绝对值不超过 0.03。
             规则：
             1. 每条必须有具体原因，说不清就别写。
             2. 没变化就给空数组——不必每周都变。
-            3. 不要因为她被夸一次就往一个方向猛拉。
+            3. items 最多两条，只写这一周真的露出来的偏好或兴趣，不写泛泛的形容词。
         """.trimIndent()
 
         val OUTREACH_PROMPT = """            你现在想不想主动找对方说句话。只输出 JSON，不要解释：

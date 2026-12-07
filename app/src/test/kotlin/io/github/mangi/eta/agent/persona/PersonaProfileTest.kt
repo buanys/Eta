@@ -46,14 +46,14 @@ class PersonaProfileTest {
         assertTrue(PersonaProfile.isValid(json))
         val block = PersonaProfile.render(json)
         assertTrue(block.contains("安静、较真"))
-        assertTrue(block.contains("语气：少说话"))
+        assertTrue(block.contains("说话：少说话"))
         assertTrue(block.contains("底线：不越权"))
     }
 
     @Test
     fun `card view keeps voice when only traits are edited`() {
         val card = PersonaProfile.card(PersonaProfile.DEFAULT_JSON)
-        assertEquals(listOf("直白", "句子短", "有观点"), card.traits)
+        assertEquals(listOf("直白", "句子短", "有观点", "嘴硬心软", "工程上较真"), card.traits)
         assertTrue(card.voice.isNotBlank())
         assertTrue(card.boundaries.isNotEmpty())
     }

@@ -144,6 +144,8 @@ internal data class PersonaGrowthEntity(
     @ColumnInfo(name = "before_value") val beforeValue: Double,
     @ColumnInfo(name = "after_value") val afterValue: Double,
     val because: String,
+    /** 卡里被加/删的那一条内容；五维变化时为空。 */
+    val detail: String = "",
     @ColumnInfo(name = "created_at") val createdAt: Long,
     val undone: Int = 0,
 )

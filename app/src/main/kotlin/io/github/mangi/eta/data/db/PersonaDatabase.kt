@@ -29,7 +29,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         PersonaNoteEntity::class,
         PersonaGrowthEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 internal abstract class PersonaDatabase : RoomDatabase() {
@@ -48,7 +48,7 @@ internal abstract class PersonaDatabase : RoomDatabase() {
         private fun build(context: Context): PersonaDatabase =
             Room.databaseBuilder(context, PersonaDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
 
         /**
@@ -59,6 +59,21 @@ internal abstract class PersonaDatabase : RoomDatabase() {
          */
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /**
+         * v6 → v7：成长记录补 `detail`。
+         *
+         * 五维变化用它存空；卡里加/删的喜欢、讨厌、在意用它存那一条原文，撤销时照它删。
+         */
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV7(connection)
+        }
+
+        internal fun migrateToV7(connection: SQLiteConnection) {
+            if ("detail" !in columnsOf(connection, "persona_growth")) {
+                connection.exec("ALTER TABLE persona_growth ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+            }
         }
 
         /**

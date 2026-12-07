@@ -1506,6 +1506,16 @@
   <string name="persona_diary_late_night">凌晨还在聊</string>
   <string name="persona_diary_long_session">聊太久，累了</string>
   <string name="persona_diary_interaction">聊了一句</string>
+  <string name="persona_card_voice_label_plain">说话</string>
+  <string name="persona_card_likes">喜欢</string>
+  <string name="persona_card_dislikes">不喜欢</string>
+  <string name="persona_card_topics">在意</string>
+  <string name="persona_card_habits">习惯</string>
+  <string name="persona_card_address">叫你</string>
+  <string name="persona_card_scene_praise">被夸时</string>
+  <string name="persona_card_scene_rebuke">被怼时</string>
+  <string name="persona_card_scene_night">深夜</string>
+  <string name="persona_card_scene_busy">你忙时</string>
   <string name="persona_card_title">人格卡</string>
   <string name="persona_card_voice_label">语气：%1$s</string>
   <string name="persona_say_autonomy">这会儿它想%1$s</string>

@@ -1545,6 +1545,16 @@
   <string name="persona_diary_late_night">Still talking after midnight</string>
   <string name="persona_diary_long_session">Ran long and got tired</string>
   <string name="persona_diary_interaction">Talked</string>
+  <string name="persona_card_voice_label_plain">Voice</string>
+  <string name="persona_card_likes">Likes</string>
+  <string name="persona_card_dislikes">Dislikes</string>
+  <string name="persona_card_topics">Cares about</string>
+  <string name="persona_card_habits">Habits</string>
+  <string name="persona_card_address">Calls you</string>
+  <string name="persona_card_scene_praise">When praised</string>
+  <string name="persona_card_scene_rebuke">When snapped at</string>
+  <string name="persona_card_scene_night">Late at night</string>
+  <string name="persona_card_scene_busy">When you are busy</string>
   <string name="persona_card_title">Persona card</string>
   <string name="persona_card_voice_label">Voice: %1$s</string>
   <string name="persona_say_autonomy">Right now it would rather %1$s</string>
