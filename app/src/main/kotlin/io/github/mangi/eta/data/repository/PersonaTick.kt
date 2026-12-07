@@ -17,6 +17,7 @@ internal class PersonaTick(
     private val persona: PersonaRepository,
     private val consolidator: PersonaConsolidator,
     private val explore: PersonaExploreService,
+    private val outreach: PersonaOutreachService,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     data class Outcome(val did: String, val detail: String = "")
@@ -44,9 +45,13 @@ internal class PersonaTick(
                 Outcome("没读到", note.feeling)
             }
         }
-        return Outcome("没事")
+        return runCatching { outreach.run(now) }.getOrNull()?.let { result ->
+            when {
+                result.spoke -> Outcome("开口了", result.text)
+                else -> Outcome("没说", result.reason)
+            }
+        } ?: Outcome("没事")
     }
-
     private fun budgetLeft(life: PersonaLife, now: Long): Int {
         val today = dayKey(now)
         val used = if (life.budget.day == today) life.budget.calls else 0
@@ -109,6 +114,14 @@ internal class PersonaTick(
                     web = web,
                     client = client,
                     memories = PersonaMemoryBridge(memory),
+                ),
+                outreach = PersonaOutreachService(
+                    dao = dao,
+                    persona = persona,
+                    client = client,
+                    deliver = { text ->
+                        io.github.mangi.eta.agent.persona.PersonaOutreachNotifier.notify(appContext, text)
+                    },
                 ),
             )
         }

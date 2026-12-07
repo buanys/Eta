@@ -1347,6 +1347,8 @@
   <string name="conversation_section_assistant">特權對話</string>
   <string name="assistant_conversation_title">個人助理</string>
   <string name="assistant_conversation_missing">還沒有個人助理對話，先用語音叫它說一句</string>
+  <string name="persona_outreach_channel">它自己發的消息</string>
+  <string name="persona_outreach_channel_desc">有話說的時候，她自己來找你</string>
   <string name="persona_monitor_title">人格監控台</string>
   <string name="persona_monitor_feeling">現在什麼感覺</string>
   <string name="persona_monitor_diary">日記</string>

@@ -33,6 +33,27 @@ internal class PersonaLifeClient(
         val moments: List<String>,
     )
 
+    data class Outreach(val speak: Boolean, val text: String, val angle: String)
+
+    /**
+     * 想不想现在开口、开什么口。
+     *
+     * 判时机不归它——这里只问意愿与说法；说"不"完全允许，宁可不发，也不发客服式推送。
+     */
+    suspend fun outreach(candidate: String, recent: String, mood: String): Outreach? {
+        val payload = buildString {
+            append("【这会儿】").append(mood).append('\n')
+            append("【想起的事】").append(candidate).append('\n')
+            if (recent.isNotBlank()) append("【最近聊过】").append(recent).append('\n')
+        }
+        val reply = call(OUTREACH_PROMPT, payload) ?: return null
+        val json = jsonOf(reply) ?: return null
+        val speak = json.optBoolean("speak", false)
+        val text = json.optString("text").trim().take(40)
+        if (speak && text.isBlank()) return Outreach(false, "", "")
+        return Outreach(speak, text, json.optString("angle").trim().take(20))
+    }
+
     /** 读一篇东西之后写一句自己的感受。只允许引用给出的正文。 */
     suspend fun note(topic: String, pageTitle: String, pageText: String): Note? {
         val payload = buildString {
@@ -115,6 +136,15 @@ internal class PersonaLifeClient(
             你刚读完一篇东西，写一句自己的反应。只输出 JSON，不要解释：
             {"title":"你给这件事起的名字，不超过12字","feeling":"一句感受，不超过30字","share":0.0,"why":"为什么想或不想跟对方说，不超过30字"}
             share 是"值不值得跟 TA 说"，0 到 1。只有真的读到了才写；正文里没有的东西不要编。
+        """.trimIndent()
+
+        val OUTREACH_PROMPT = """
+            你现在想不想主动找对方说句话。只输出 JSON，不要解释：
+            {"speak":false,"text":"想说的话，不超过30字，像发微信","angle":"为什么现在说，不超过10字"}
+            规则：
+            1. 只是想到了、或者有内容可以分享，就 speak=true；没什么非说不可的就 speak=false。
+            2. 不要寒暄、不要"在吗"、不要汇报、不要提醒他该干什么。
+            3. 说起某件事就得是清单里真实存在的事，不许编。
         """.trimIndent()
 
         val DAY_PROMPT = """

@@ -1489,6 +1489,8 @@
   <string name="persona_relation_familiar">Familiar</string>
   <string name="persona_relation_old_friend">Old friend</string>
   <string name="persona_relation_very_familiar">Knows you well</string>
+  <string name="persona_outreach_channel">Its own messages</string>
+  <string name="persona_outreach_channel_desc">Messages it sends on its own, when it has something to say</string>
   <string name="persona_monitor_title">Personality monitor</string>
   <string name="persona_monitor_feeling">How it feels right now</string>
   <string name="persona_monitor_diary">Diary</string>

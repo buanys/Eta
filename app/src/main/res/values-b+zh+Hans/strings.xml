@@ -1450,6 +1450,8 @@
   <string name="conversation_section_assistant">特权对话</string>
   <string name="assistant_conversation_title">个人助理</string>
   <string name="assistant_conversation_missing">还没有个人助理对话，先用语音叫它说一句</string>
+  <string name="persona_outreach_channel">它自己发的消息</string>
+  <string name="persona_outreach_channel_desc">有话说的时候，她自己来找你</string>
   <string name="persona_monitor_title">人格监控台</string>
   <string name="persona_monitor_feeling">现在什么感觉</string>
   <string name="persona_monitor_diary">日记</string>
