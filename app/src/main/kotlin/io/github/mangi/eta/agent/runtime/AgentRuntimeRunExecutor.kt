@@ -190,7 +190,7 @@ internal class AgentRuntimeRunExecutor(
             }
             // 助理用自己的记忆文件，且不受 App 侧记忆开关影响：
             // 它记的是「这个人怎么用手机」，和 App 里做事的记忆是两回事。
-            val runProfile = AgentRunProfile.resolve(request.handoff?.source)
+            val runProfile = AgentRunProfile.resolve(request.handoff?.source, conversationId)
             // 人格状态只在个人助理入口生效：普通对话不读也不写。
             var personaContext = ""
             var personaIdentity = ""
@@ -603,8 +603,9 @@ internal class AgentRuntimeRunExecutor(
                 val used = MemoryUsageJudge.usedIds(injected.injection.items, completedResponse.content)
                 if (used.isNotEmpty()) runBlocking { injected.repository.recordUsage(used) }
             }
-            // 人格只在助理入口生长：学口吻、记长会话、查漂移。
-            if (runProfile === AgentRunProfile.ASSISTANT) {
+            // 人格只在助理入口、且只在这一轮真的是对话时生长。
+            // 压缩与改写也会走到这里，不能算「聊了一句」，否则每天会被悄悄喂进一堆空回合。
+            if (runProfile === AgentRunProfile.ASSISTANT && request.operation == AgentRuntimeWire.OP_CHAT) {
                 runCatching {
                     val now = System.currentTimeMillis()
                     PersonaSessionBuffer.checkDrift(PERSONA_SCOPE)
@@ -615,6 +616,8 @@ internal class AgentRuntimeRunExecutor(
                         val persona = PersonaRepository(dao)
                         persona.log("chat.user", request.prompt.take(60), conversationId)
                         persona.log("chat.assistant", completedResponse.content.take(60), conversationId)
+                        // 记下「助理这条线在用」，后台推进靠它判断该不该动。
+                        persona.updateLife { life, _ -> life.copy(lastAssistantAt = now) }
                         if (batch != null) persona.learnExpressions(batch, PERSONA_SCOPE, now)
                         if (longSession) persona.record(PersonaEventKind.LONG_SESSION, "聊了四十多轮")
                         // 每轮抽取：这轮对它是件事就记下来（心情、关系、进行中的事、记忆）。

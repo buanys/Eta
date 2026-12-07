@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.runtime
 
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.voice.AssistantConversation
 
 /**
  * 一次 run 的产品策略。
@@ -49,12 +50,18 @@ internal class AgentRunProfile(
         /**
          * 唯一的按来源分叉点。
          *
+         * 除了语音交接，**固定 id 的助理会话也算助理线**——之前只认语音，
+         * 侧栏那个助理对话里打字全被当成普通聊天，人格那条链整条没跑过。
+         *
          * 未知来源一律按聊天处理：宁可沿用既有行为，也不要因为协议缺字段
          * 掉进一个没配置过的策略。
          */
-        fun resolve(source: String?): AgentRunProfile = when (source) {
-            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE -> ASSISTANT
-            AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE -> TASK
+        fun resolve(source: String?, conversationId: String? = null): AgentRunProfile = when {
+            source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE -> ASSISTANT
+            source == AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE -> TASK
+            conversationId == null -> CHAT
+            conversationId == AssistantConversation.ID -> ASSISTANT
+            conversationId.startsWith(AssistantConversation.ID) -> ASSISTANT
             else -> CHAT
         }
     }

@@ -238,7 +238,8 @@ internal fun ConversationPanePanel(
                                     onDelete = {},
                                     allowPin = false,
                                     allowDelete = false,
-                                    showMenu = assistantConversation != null,
+                                    // 生活区不依赖会话行是否已加载：行没了菜单也得在，否则整页失去入口。
+                                    showMenu = true,
                                     alwaysShowMenu = true,
                                     openPersonaMonitor = onOpenPersonaMonitor,
                                 )

@@ -62,7 +62,13 @@ internal object PersonaWatchdog {
         val dao = PersonaDatabase.get(context).personaDao()
         val life = PersonaRepository(dao).life()
         if (!life.settings.enabled) return
+        // 没人用过助理，就先不做后台：否则会替一个从不聊天的人写日记、花预算。
+        if (life.lastAssistantAt == 0L) return
+        if (System.currentTimeMillis() - life.lastAssistantAt > USED_WINDOW_MS) return
         val config = runCatching { RuntimeConfigRepository.currentRuntimeConfig() }.getOrNull() ?: return
         PersonaTick.create(config, dao, context).run()
     }
+
+    /** 超过这么久没用过助理，就当她不在过日子。 */
+    private const val USED_WINDOW_MS = 14L * 24 * 60 * 60 * 1000
 }

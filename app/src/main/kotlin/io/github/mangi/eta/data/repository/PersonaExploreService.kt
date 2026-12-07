@@ -2,6 +2,7 @@ package io.github.mangi.eta.data.repository
 
 import io.github.mangi.eta.agent.persona.PersonaDigest
 import io.github.mangi.eta.agent.persona.PersonaLifeClient
+import io.github.mangi.eta.agent.persona.PersonaProfile
 import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.data.db.PersonaDao
 import io.github.mangi.eta.data.db.PersonaNoteEntity
@@ -83,7 +84,13 @@ internal class PersonaExploreService(
         val recent = dao.notes(5).map { it.topic }.toSet()
         val self = dao.openThreads("self").map { it.title }
         val user = dao.openThreads("user").map { it.title }
-        return (self + user).firstOrNull { it !in recent && it.isNotBlank() }
+        // 没有进行中的事时，退到人格卡里「在意」的那几件——否则刚装完永远没话题。
+        val fallback = runCatching {
+            val raw = dao.profile()?.json
+            val merged = raw?.let { PersonaProfile.upgrade(it) } ?: raw
+            PersonaProfile.card(merged ?: PersonaProfile.DEFAULT_JSON).topics
+        }.getOrDefault(emptyList())
+        return (self + user + fallback).firstOrNull { it !in recent && it.isNotBlank() }
     }
 
     private data class Hit(val title: String, val url: String)
