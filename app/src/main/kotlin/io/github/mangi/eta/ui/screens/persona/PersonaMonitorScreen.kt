@@ -86,8 +86,7 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
     var profile by remember { mutableStateOf("") }
 
     var editing by remember { mutableStateOf(false) }
-    var draftTraits by remember { mutableStateOf("") }
-    var draftBoundaries by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     LaunchedEffect(generation) {
         withContext(Dispatchers.IO) {
@@ -187,35 +186,55 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
                     PersonaCardSection(
                         card = card,
                         editing = editing,
-                        draftTraits = draftTraits,
-                        draftBoundaries = draftBoundaries,
-                        onTraitsChange = { draftTraits = it },
-                        onBoundariesChange = { draftBoundaries = it },
+                        draft = draft,
+                        onDraft = { key, value -> draft = draft + (key to value) },
                         onEdit = {
-                            draftTraits = card.traits.joinToString("、")
-                            draftBoundaries = card.boundaries.joinToString("\n")
+                            draft = mapOf(
+                                "name" to card.name,
+                                "origin" to card.origin,
+                                "traits" to card.traits.joinToString("、"),
+                                "voice" to card.voice,
+                                "likes" to card.likes.joinToString("、"),
+                                "dislikes" to card.dislikes.joinToString("、"),
+                                "topics" to card.topics.joinToString("、"),
+                                "habits" to card.habits.joinToString("、"),
+                                "address" to card.address,
+                                "praise" to card.scenes["praise"].orEmpty(),
+                                "rebuke" to card.scenes["rebuke"].orEmpty(),
+                                "late_night" to card.scenes["late_night"].orEmpty(),
+                                "busy" to card.scenes["busy"].orEmpty(),
+                                "boundaries" to card.boundaries.joinToString("\n"),
+                            )
                             editing = true
                         },
                         onCancel = { editing = false },
                         onSave = {
-                            val traits = draftTraits.split("、", "，", ",", "\n")
-                                .map { it.trim() }.filter { it.isNotEmpty() }
-                            val boundaries = draftBoundaries.lines()
+                            fun items(key: String): List<String> = draft[key].orEmpty()
+                                .split("、", "，", ",", "；", ";")
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                            val traits = items("traits")
+                            val boundaries = draft["boundaries"].orEmpty().lines()
                                 .map { it.trim() }.filter { it.isNotEmpty() }
                             if (traits.isNotEmpty()) {
+                                val scenes = listOf("praise", "rebuke", "late_night", "busy")
+                                    .mapNotNull { key ->
+                                        draft[key]?.trim()?.takeIf { it.isNotEmpty() }?.let { key to it }
+                                    }
+                                    .toMap()
                                 val json = PersonaProfile.encode(
                                     traits = traits,
-                                    voice = card.voice,
+                                    voice = draft["voice"].orEmpty().trim(),
                                     boundaries = boundaries,
                                     traits5 = card.traits5,
-                                    name = card.name,
-                                    origin = card.origin,
-                                    likes = card.likes,
-                                    dislikes = card.dislikes,
-                                    topics = card.topics,
-                                    habits = card.habits,
-                                    scenes = card.scenes,
-                                    address = card.address,
+                                    name = draft["name"].orEmpty().trim(),
+                                    origin = draft["origin"].orEmpty().trim(),
+                                    likes = items("likes"),
+                                    dislikes = items("dislikes"),
+                                    topics = items("topics"),
+                                    habits = items("habits"),
+                                    scenes = scenes,
+                                    address = draft["address"].orEmpty().trim(),
                                 )
                                 scope.launch {
                                     withContext(Dispatchers.IO) { repository().updateProfile(json) }
@@ -744,30 +763,28 @@ private fun eventText(event: PersonaEventEntity): String = when (event.kind) {
 private fun PersonaCardSection(
     card: PersonaProfile.Card,
     editing: Boolean,
-    draftTraits: String,
-    draftBoundaries: String,
-    onTraitsChange: (String) -> Unit,
-    onBoundariesChange: (String) -> Unit,
+    draft: Map<String, String>,
+    onDraft: (String, String) -> Unit,
     onEdit: () -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
     if (editing) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            CharacterTextField(
-                label = stringResource(R.string.persona_card_traits_label),
-                value = draftTraits,
-                onChange = onTraitsChange,
-                enabled = true,
-                minLines = 2,
-            )
-            CharacterTextField(
-                label = stringResource(R.string.persona_card_boundaries_label),
-                value = draftBoundaries,
-                onChange = onBoundariesChange,
-                enabled = true,
-                minLines = 4,
-            )
+            EditField(R.string.persona_card_name, "name", draft, onDraft)
+            EditField(R.string.persona_card_origin, "origin", draft, onDraft)
+            EditField(R.string.persona_card_traits_label, "traits", draft, onDraft)
+            EditField(R.string.persona_card_voice_label_plain, "voice", draft, onDraft)
+            EditField(R.string.persona_card_likes, "likes", draft, onDraft)
+            EditField(R.string.persona_card_dislikes, "dislikes", draft, onDraft)
+            EditField(R.string.persona_card_topics, "topics", draft, onDraft)
+            EditField(R.string.persona_card_habits, "habits", draft, onDraft)
+            EditField(R.string.persona_card_address, "address", draft, onDraft)
+            EditField(R.string.persona_card_scene_praise, "praise", draft, onDraft)
+            EditField(R.string.persona_card_scene_rebuke, "rebuke", draft, onDraft)
+            EditField(R.string.persona_card_scene_night, "late_night", draft, onDraft)
+            EditField(R.string.persona_card_scene_busy, "busy", draft, onDraft)
+            EditField(R.string.persona_card_boundaries_label, "boundaries", draft, onDraft, minLines = 4)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.End,
@@ -800,7 +817,7 @@ private fun PersonaCardSection(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
-            CardLines(stringResource(R.string.persona_card_traits_label), card.traits.joinToString("、"))
+            CardLines(stringResource(R.string.persona_card_traits_plain), card.traits.joinToString("、"))
             CardLines(stringResource(R.string.persona_card_voice_label_plain), card.voice)
             CardLines(stringResource(R.string.persona_card_likes), card.likes.joinToString("、"))
             CardLines(stringResource(R.string.persona_card_dislikes), card.dislikes.joinToString("、"))
@@ -821,7 +838,7 @@ private fun PersonaCardSection(
                 }
             }
             CardLines(
-                stringResource(R.string.persona_card_boundaries_label),
+                stringResource(R.string.persona_card_boundaries_plain),
                 card.boundaries.joinToString("\n"),
             )
             Text(
@@ -846,6 +863,24 @@ private fun CardLines(label: String, value: String) {
         )
         Text(text = value, style = MiuixTheme.textStyles.body2)
     }
+}
+
+/** 编辑态的一个字段：label 即提示，值放在 draft 里。 */
+@Composable
+private fun EditField(
+    labelRes: Int,
+    key: String,
+    draft: Map<String, String>,
+    onDraft: (String, String) -> Unit,
+    minLines: Int = 1,
+) {
+    CharacterTextField(
+        label = stringResource(labelRes),
+        value = draft[key].orEmpty(),
+        onChange = { onDraft(key, it) },
+        enabled = true,
+        minLines = minLines,
+    )
 }
 
 @Composable

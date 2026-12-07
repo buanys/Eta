@@ -1545,6 +1545,10 @@
   <string name="persona_diary_late_night">Still talking after midnight</string>
   <string name="persona_diary_long_session">Ran long and got tired</string>
   <string name="persona_diary_interaction">Talked</string>
+  <string name="persona_card_name">Name</string>
+  <string name="persona_card_origin">Where it comes from</string>
+  <string name="persona_card_traits_plain">Traits</string>
+  <string name="persona_card_boundaries_plain">Lines it will not cross</string>
   <string name="persona_card_voice_label_plain">Voice</string>
   <string name="persona_card_likes">Likes</string>
   <string name="persona_card_dislikes">Dislikes</string>
