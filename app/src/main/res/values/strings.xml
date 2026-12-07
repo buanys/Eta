@@ -1712,6 +1712,7 @@
   <string name="memory_source_import">Imported</string>
   <string name="memory_source_model">Model</string>
   <string name="memory_source_tool">Tool</string>
+  <string name="memory_source_self">Its own</string>
   <string name="memory_status_active">Active</string>
   <string name="memory_status_superseded">Replaced</string>
   <string name="memory_status_archived">Archived</string>

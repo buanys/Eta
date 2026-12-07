@@ -219,6 +219,7 @@ internal class MemoryRepository(
             strength = 1.0,
             expiresAt = draft.expiresAt
                 ?: if (draft.kind == MemoryKind.INFERENCE) now + INFERENCE_TTL_MS else null,
+            dueAt = draft.dueAt,
             pinned = if (draft.pinned) 1 else 0,
             source = draft.source.wire,
             evidenceId = draft.evidenceId,
@@ -340,7 +341,39 @@ internal class MemoryRepository(
         return MemoryUpdateResult.Ok(updated.toModel())
     }
 
-    /** 升格：推断 → 事实。source 一并改为 user，否则违反 kind 的写入规则。 */
+    /**
+     * 改状态：不再成立（[MemoryEntry.STATUS_INVALID]）或封存（[MemoryEntry.STATUS_SEALED]）。
+     *
+     * 不删内容——「你以前说过不养猫」本身就是历史，删了就没法解释她为什么改口。
+     * 锁定的条目和规矩类同样只有用户能动。
+     */
+    suspend fun setStatus(
+        id: String,
+        status: String,
+        actor: MemorySource = MemorySource.MODEL,
+    ): Boolean {
+        val current = dao.entry(id) ?: return false
+        if (current.scope != scope) return false
+        if (current.status != MemoryEntry.STATUS_ACTIVE) return false
+        if (current.pinned != 0 && actor != MemorySource.USER) return false
+        if (MemoryKind.fromWire(current.kind).memoryClass == MemoryClass.RULE &&
+            actor != MemorySource.USER
+        ) {
+            return false
+        }
+        val now = System.currentTimeMillis()
+        dao.upsert(
+            current.copy(
+                status = status,
+                validTo = now,
+                updatedAt = now,
+                revision = current.revision + 1,
+            ),
+        )
+        audit(id, status, actor, null)
+        return true
+    }
+
     /** 升格：inference → fact。锁定的条目模型碰不了。 */
     suspend fun confirm(id: String, actor: MemorySource = MemorySource.MODEL): MemoryUpdateResult {
         val current = dao.entry(id) ?: return MemoryUpdateResult.Missing(id)
@@ -514,6 +547,12 @@ internal class MemoryRepository(
                 if (source == MemorySource.USER) 1.0 else null
             kind == MemoryKind.INFERENCE -> 0.5
             kind == MemoryKind.PREFERENCE || kind == MemoryKind.CONSTRAINT -> 0.9
+            // 它自己的经历与看法只能由它自己写；别的来源写这两类一定是在编。
+            kind == MemoryKind.SELF || kind == MemoryKind.OPINION ->
+                if (source == MemorySource.SELF) 0.85 else null
+            // 事件、共同回忆、约定：用户说的最可信，它自己记的下限低一些。
+            kind == MemoryKind.EVENT || kind == MemoryKind.MOMENT || kind == MemoryKind.PROMISE ->
+                if (source == MemorySource.SELF) 0.8 else 0.9
             else -> 1.0
         }
 
@@ -595,6 +634,7 @@ private fun MemoryEntryEntity.toModel() = MemoryEntry(
     importance = importance,
     strength = strength,
     expiresAt = expiresAt,
+    dueAt = dueAt,
     pinned = pinned,
     source = MemorySource.fromWire(source),
     evidenceId = evidenceId,

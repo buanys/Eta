@@ -22,7 +22,7 @@ import kotlinx.coroutines.runBlocking
  */
 @Database(
     entities = [MemoryEntryEntity::class, MemoryAuditEntity::class, MemoryEdgeEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 internal abstract class MemoryDatabase : RoomDatabase() {
@@ -53,7 +53,7 @@ internal abstract class MemoryDatabase : RoomDatabase() {
         private fun build(context: Context): MemoryDatabase =
             Room.databaseBuilder(context, MemoryDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(
                     object : Callback() {
                         override fun onCreate(connection: SQLiteConnection) {
@@ -127,6 +127,21 @@ internal abstract class MemoryDatabase : RoomDatabase() {
             connection.exec(
                 "CREATE INDEX IF NOT EXISTS `index_memory_edges_b` ON `memory_edges` (`b`)",
             )
+        }
+
+        /**
+         * v3 → v4：约定类记忆的到期时间。
+         *
+         * 只是一列，老条目一律 `NULL`——没有到期时间的当作普通记忆，不参与「快到了」的提醒。
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV4(connection)
+        }
+
+        internal fun migrateToV4(connection: SQLiteConnection) {
+            if ("due_at" !in columnsOf(connection, "memory_entries")) {
+                connection.exec("ALTER TABLE memory_entries ADD COLUMN due_at INTEGER")
+            }
         }
 
         private fun columnsOf(connection: SQLiteConnection, table: String): Set<String> {

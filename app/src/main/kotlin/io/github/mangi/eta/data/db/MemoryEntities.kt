@@ -37,6 +37,8 @@ internal data class MemoryEntryEntity(
     val strength: Double = 1.0,
     /** 自动失效时间，null = 不自动失效 */
     @ColumnInfo(name = "expires_at") val expiresAt: Long? = null,
+    /** 约定类记忆的到期时间；到点时会被拿出来问一句。 */
+    @ColumnInfo(name = "due_at") val dueAt: Long? = null,
     /** 1 = 用户锁定：不衰减、不归档、模型不能改 */
     val pinned: Int = 0,
     /** user | model | tool | import */

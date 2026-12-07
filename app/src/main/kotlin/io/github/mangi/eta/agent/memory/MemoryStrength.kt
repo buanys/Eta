@@ -29,8 +29,13 @@ internal object MemoryStrength {
     /** null = 不衰减。 */
     fun tauDays(kind: MemoryKind): Double? = when (kind) {
         MemoryKind.AUTHORIZATION, MemoryKind.CONSTRAINT, MemoryKind.TABOO -> null
+        MemoryKind.PROMISE -> null
+        MemoryKind.MOMENT -> 180.0
         MemoryKind.FACT -> 90.0
+        MemoryKind.EVENT -> 60.0
+        MemoryKind.SELF -> 60.0
         MemoryKind.PREFERENCE -> 45.0
+        MemoryKind.OPINION -> 30.0
         MemoryKind.INFERENCE -> 14.0
     }
 

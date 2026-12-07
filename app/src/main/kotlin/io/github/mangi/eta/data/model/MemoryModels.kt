@@ -19,6 +19,21 @@ enum class MemoryKind(val wire: String) {
 
     /** 模型推断或暂时假设 */
     INFERENCE("inference"),
+
+    /** 发生过的事 */
+    EVENT("event"),
+
+    /** 说好要做的事，带到期时间 */
+    PROMISE("promise"),
+
+    /** 共同回忆：值得回头提一句的片段 */
+    MOMENT("moment"),
+
+    /** 它自己的经历：读过的、做过的 */
+    SELF("self"),
+
+    /** 它自己的看法：对某件事的判断，允许被后来的事改变 */
+    OPINION("opinion"),
     ;
 
     companion object {
@@ -43,8 +58,10 @@ enum class MemoryClass(val wire: String) {
 val MemoryKind.defaultImportance: Double
     get() = when (this) {
         MemoryKind.AUTHORIZATION, MemoryKind.TABOO -> 1.0
-        MemoryKind.CONSTRAINT -> 0.8
+        MemoryKind.CONSTRAINT, MemoryKind.PROMISE, MemoryKind.MOMENT -> 0.8
         MemoryKind.FACT, MemoryKind.PREFERENCE -> 0.7
+        MemoryKind.EVENT, MemoryKind.SELF -> 0.6
+        MemoryKind.OPINION -> 0.5
         MemoryKind.INFERENCE -> 0.4
     }
 
@@ -52,8 +69,9 @@ val MemoryKind.defaultImportance: Double
 val MemoryKind.memoryClass: MemoryClass
     get() = when (this) {
         MemoryKind.AUTHORIZATION, MemoryKind.CONSTRAINT, MemoryKind.TABOO -> MemoryClass.RULE
-        MemoryKind.FACT, MemoryKind.PREFERENCE -> MemoryClass.OBSERVATION
-        MemoryKind.INFERENCE -> MemoryClass.GUESS
+        MemoryKind.FACT, MemoryKind.PREFERENCE, MemoryKind.EVENT, MemoryKind.PROMISE,
+        MemoryKind.MOMENT, MemoryKind.SELF -> MemoryClass.OBSERVATION
+        MemoryKind.OPINION, MemoryKind.INFERENCE -> MemoryClass.GUESS
     }
 
 /** 记忆的来源。决定置信度上限，也是冲突时判断「谁该让步」的依据。 */
@@ -62,6 +80,9 @@ enum class MemorySource(val wire: String) {
     MODEL("model"),
     TOOL("tool"),
     IMPORT("import"),
+
+    /** 它自己的经历与看法：读到的、做过的、想明白的。 */
+    SELF("self"),
     ;
 
     companion object {
@@ -82,6 +103,8 @@ internal data class MemoryEntry(
     val importance: Double = 0.5,
     val strength: Double = 1.0,
     val expiresAt: Long? = null,
+    /** 约定类记忆的到期时间。 */
+    val dueAt: Long? = null,
     val pinned: Int = 0,
     val source: MemorySource,
     val evidenceId: String?,
@@ -105,6 +128,12 @@ internal data class MemoryEntry(
         const val STATUS_SUPERSEDED = "superseded"
         const val STATUS_ARCHIVED = "archived"
         const val STATUS_DELETED = "deleted"
+
+        /** 不再成立：对方改主意了。历史要留着，但不再注入。 */
+        const val STATUS_INVALID = "invalid"
+
+        /** 封存：对方说过不想再提；除非对方先开口，否则不主动碰。 */
+        const val STATUS_SEALED = "sealed"
     }
 }
 
@@ -121,6 +150,8 @@ internal data class MemoryDraft(
     val importance: Double? = null,
     /** 自动失效时间。推断未指定时由写入方补 now + 30 天。 */
     val expiresAt: Long? = null,
+    /** 约定类记忆的到期时间。 */
+    val dueAt: Long? = null,
     /** 用户明确要求长期保留。模型不能给自己上锁以外的用途。 */
     val pinned: Boolean = false,
     /**

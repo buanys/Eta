@@ -442,6 +442,7 @@ internal object MemoryInjectionBuilder {
     private fun sourceWeight(source: MemorySource): Double = when (source) {
         MemorySource.USER -> 1.0
         MemorySource.TOOL -> 0.9
+        MemorySource.SELF -> 0.85
         MemorySource.IMPORT -> 0.8
         MemorySource.MODEL -> 0.6
     }

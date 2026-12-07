@@ -533,11 +533,17 @@ private fun statusLabel(status: String): Int = when (status) {
     else -> R.string.memory_status_active
 }
 
-private fun kindLabel(kind: MemoryKind): String = when (kind) {    MemoryKind.FACT -> "事实"
+private fun kindLabel(kind: MemoryKind): String = when (kind) {
+    MemoryKind.FACT -> "事实"
     MemoryKind.PREFERENCE -> "偏好"
     MemoryKind.CONSTRAINT -> "约束"
     MemoryKind.AUTHORIZATION -> "授权"
     MemoryKind.TABOO -> "禁忌"
+    MemoryKind.EVENT -> "经历"
+    MemoryKind.PROMISE -> "约定"
+    MemoryKind.MOMENT -> "共同回忆"
+    MemoryKind.SELF -> "它的经历"
+    MemoryKind.OPINION -> "它的看法"
     MemoryKind.INFERENCE -> "推断"
 }
 
@@ -548,6 +554,7 @@ private fun sourceLabel(source: MemorySource): String = stringResource(
         MemorySource.IMPORT -> R.string.memory_source_import
         MemorySource.MODEL -> R.string.memory_source_model
         MemorySource.TOOL -> R.string.memory_source_tool
+        MemorySource.SELF -> R.string.memory_source_self
     },
 )
 

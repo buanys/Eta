@@ -61,7 +61,11 @@ import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.data.repository.MemoryRepository
 import io.github.mangi.eta.data.repository.PersonaRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import io.github.mangi.eta.data.repository.PersonaDigestService
+import io.github.mangi.eta.data.repository.PersonaMemoryBridge
+import io.github.mangi.eta.agent.persona.PersonaDigestClient
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
@@ -599,9 +603,24 @@ internal class AgentRuntimeRunExecutor(
                     val longSession = PersonaSessionBuffer.noteTurn(now)
                     val batch = PersonaSessionBuffer.recordReply(PERSONA_SCOPE, completedResponse.content, now)
                     runBlocking {
-                        val persona = PersonaRepository(PersonaDatabase.get(appContext).personaDao())
+                        val dao = PersonaDatabase.get(appContext).personaDao()
+                        val persona = PersonaRepository(dao)
                         if (batch != null) persona.learnExpressions(batch, PERSONA_SCOPE, now)
                         if (longSession) persona.record(PersonaEventKind.LONG_SESSION, "聊了四十多轮")
+                        // 每轮抽取：这轮对它是件事就记下来（心情、关系、进行中的事、记忆）。
+                        // 失败一律吞掉——记忆是加分项，不能拖累回复。
+                        runCatching {
+                            val threads = dao.activeThreads(8).map { it.title }
+                            val ops = withTimeoutOrNull(DIGEST_TIMEOUT_MS) {
+                                PersonaDigestClient(request.config, controller = runController)
+                                    .extract(request.prompt, completedResponse.content, threads)
+                            } ?: return@runCatching
+                            if (ops.isEmpty) return@runCatching
+                            PersonaDigestService(dao, persona).apply(ops, conversationId)
+                            PersonaMemoryBridge(
+                                MemoryRepository.forScope(appContext, runProfile.memoryScope),
+                            ).apply(ops.memories)
+                        }
                     }
                 }.onFailure { throwable ->
                     AndroidAgentLogger.warnThrottled("persona_learn_failed") {
@@ -757,6 +776,9 @@ internal class AgentRuntimeRunExecutor(
 
     companion object {
         private const val PERSONA_SCOPE = "assistant"
+
+        /** 每轮抽取最多等这么久；超时就当这轮没东西可记，不拖住回复。 */
+        private const val DIGEST_TIMEOUT_MS = 25_000L
 
         internal fun supportsHistoryTool(operation: String): Boolean =
             operation == AgentRuntimeWire.OP_CHAT || operation == AgentRuntimeWire.OP_COMPACT
