@@ -529,16 +529,14 @@ internal class AgentRuntimeRunExecutor(
                 }
             }
             val completedResponse = AgentModelClient.complete(
-                config = if (personaIdentity.isBlank()) {
-                    request.config
-                } else {
+                config = request.config.copy(
                     // 人格卡拼在系统提示最前：只有用户改卡才会变，前缀缓存不受影响。
-                    request.config.copy(
-                        systemPrompt = listOf(request.config.systemPrompt, personaIdentity)
-                            .filter { it.isNotBlank() }
-                            .joinToString("\n\n"),
-                    )
-                },
+                    systemPrompt = listOf(request.config.systemPrompt, personaIdentity)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n"),
+                    // 人格线换掉工程口径；普通对话与定时任务保持原样。
+                    companionPrompt = runProfile.contextProfile == "assistant",
+                ),
                 sessionId = request.effectiveModelSessionId,
                 operationId = request.runId,
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",

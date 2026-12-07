@@ -410,6 +410,8 @@ internal object AgentModelClient {
         val modelDisplayName: String = "",
         val contextWindow: Int? = null,
         val systemPrompt: String,
+        /** 人格线：换掉工程口径（主动性、任务清单、收尾方式），工具与安全说明保留。 */
+        val companionPrompt: Boolean = false,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
         val openAiEndpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
         val geminiEndpointMode: String = GeminiEndpointMode.AI_STUDIO,
