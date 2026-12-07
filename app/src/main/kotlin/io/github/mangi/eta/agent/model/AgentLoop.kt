@@ -206,8 +206,10 @@ internal class AgentLoop(
                 }
                 context.compact()
             }
-            val requestMessages = AssistantScreenContextProjection.project(
-                roleplayContext?.projectMessages(messages) ?: messages,
+            val requestMessages = PersonaContextProjection.project(
+                AssistantScreenContextProjection.project(
+                    roleplayContext?.projectMessages(messages) ?: messages,
+                ),
             )
             recordPrefixFingerprint(round, requestMessages, roundTools)
             var roundInputTokens: Int? = null

@@ -267,6 +267,7 @@ internal class AgentContextCompactor(
         )
         if (clean.role == "user") stripped.put("content", message.opt("content"))
         AssistantScreenContextProjection.copy(message, stripped)
+        PersonaContextProjection.copy(message, stripped)
         return stripped
     }
 

@@ -564,7 +564,6 @@ internal class AgentRuntimeRunExecutor(
                 personaContext = personaContext,
                 extraSystemContext = listOfNotNull(
                     scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
-                    personaIdentity.takeIf { it.isNotBlank() },
                 ).joinToString("\n\n"),
                 toolFilter = scheduledToolFilter,
                 toolExecutor = runToolExecutor,
