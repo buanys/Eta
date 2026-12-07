@@ -195,7 +195,7 @@ internal fun ToolSwitchRow(
 
 @Composable
 private fun toolRequirementText(id: String, rootGranted: Boolean, capabilities: AgentToolCapabilities): String? {
-    val requirement = toolCardRequirement(id)
+    val requirement = toolCardRequirement(id) ?: return null
     val unavailableCode = capabilities.unavailableCode(actualToolName(id))
     return when {
         !rootGranted && requirement.rootRequirement == RootRequirement.REQUIRED -> stringResource(R.string.capability_root_required)

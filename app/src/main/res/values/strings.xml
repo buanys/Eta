@@ -815,6 +815,16 @@
   <string name="tool_ui_read_system_time_and_recent_location_b9f4ae">Read system time and recent location</string>
   <string name="tool_ui_read_system_settings_d455ce">Read system settings</string>
   <string name="tool_ui_read_networking_method_and_current_wi_fi_status_68016a">Read networking method and current Wi‑Fi status</string>
+  <string name="tool_memory_search">Search memory</string>
+  <string name="tool_memory_search_desc">Find long-term memories by keyword or topic; no result means it is not remembered</string>
+  <string name="tool_memory_add">Remember this</string>
+  <string name="tool_memory_add_desc">Write something into long-term memory with kind, source and importance</string>
+  <string name="tool_memory_update">Update a memory</string>
+  <string name="tool_memory_update_desc">Correct what was remembered, or how important it is</string>
+  <string name="tool_memory_forget">Forget a memory</string>
+  <string name="tool_memory_forget_desc">Delete something that no longer needs remembering</string>
+  <string name="tool_memory_confirm">Confirm a memory</string>
+  <string name="tool_memory_confirm_desc">Promote a guessed memory into a confirmed fact</string>
   <string name="tool_ui_read_memory_979135">Read memory</string>
   <string name="tool_ui_read_notification_7fdc09">read notification</string>
   <string name="tool_ui_read_lock_screen_do_not_disturb_audio_output_and_9260b8">Read lock screen, do not disturb, audio output and external screen status</string>

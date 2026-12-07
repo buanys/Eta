@@ -795,6 +795,16 @@
   <string name="tool_ui_read_system_time_and_recent_location_b9f4ae">讀取系統時間與最近位置</string>
   <string name="tool_ui_read_system_settings_d455ce">讀取系統設定</string>
   <string name="tool_ui_read_networking_method_and_current_wi_fi_status_68016a">讀取聯網方式和目前 Wi‑Fi 狀態</string>
+  <string name="tool_memory_search">檢索記憶</string>
+  <string name="tool_memory_search_desc">按關鍵詞或主題找長期記憶，沒找到就是沒記住</string>
+  <string name="tool_memory_add">記住一條</string>
+  <string name="tool_memory_add_desc">把一件事寫進長期記憶，帶類型、來源和重要性</string>
+  <string name="tool_memory_update">改寫記憶</string>
+  <string name="tool_memory_update_desc">更正已經記下的內容或重要性</string>
+  <string name="tool_memory_forget">忘掉一條</string>
+  <string name="tool_memory_forget_desc">刪掉一條不再需要記住的內容</string>
+  <string name="tool_memory_confirm">確認記憶</string>
+  <string name="tool_memory_confirm_desc">把推斷出來的記憶升格為確定的事實</string>
   <string name="tool_ui_read_memory_979135">讀取記憶</string>
   <string name="tool_ui_read_notification_7fdc09">讀取通知</string>
   <string name="tool_ui_read_lock_screen_do_not_disturb_audio_output_and_9260b8">讀取鎖定螢幕、勿擾、音訊輸出和外接螢幕狀態</string>

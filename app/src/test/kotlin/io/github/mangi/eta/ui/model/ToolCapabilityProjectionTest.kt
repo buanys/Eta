@@ -5,6 +5,7 @@ import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.agent.tool.RootRequirement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,7 +37,7 @@ class ToolCapabilityProjectionTest {
     @Test fun ordinaryPermissionsDoNotHideDiscoverableTools() {
         assertTrue(visibleOnCurrentDevice("observe_screen", false, false))
         assertTrue(visibleOnCurrentDevice("search_notification_history", false, false))
-        assertEquals(RootRequirement.PARTIAL, toolCardRequirement("terminal").rootRequirement)
+        assertEquals(RootRequirement.PARTIAL, toolCardRequirement("terminal")!!.rootRequirement)
         assertFalse(visibleOnCurrentDevice("search_coloros_memories", true, false))
     }
 
@@ -51,8 +52,12 @@ class ToolCapabilityProjectionTest {
             toolCardAction("search_coloros_memories", capabilities.copy(rootAvailable = true, colorOs = false)))
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun unknownCardCannotSilentlyAcquireCapabilityDefaults() {
-        toolCardRequirement("unknown")
+    @Test
+    fun unknownCardIsHiddenInsteadOfCrashing() {
+        // 工具卡片可能比执行器旧一步：下线了、说明还在。认不出来就藏起来，
+        // 但不能 requireNotNull 把整页炸掉——这一条是被真机闪退教会的。
+        assertNull(toolCardRequirement("unknown"))
+        assertFalse(visibleOnCurrentDevice("unknown", rootGranted = true, colorOs = true))
+        assertNull(toolCardAction("unknown", AgentToolCapabilities(rootAvailable = false)))
     }
 }

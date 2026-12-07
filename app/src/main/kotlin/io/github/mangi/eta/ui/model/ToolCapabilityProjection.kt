@@ -6,13 +6,13 @@ import io.github.mangi.eta.agent.tool.LocalToolRequirement
 import io.github.mangi.eta.agent.tool.RootRequirement
 
 /** 浏览器的几个说明卡展示同一工具的不同操作，要求仍来自实际执行工具。 */
-internal fun toolCardRequirement(id: String): LocalToolRequirement {
-    val toolName = actualToolName(id)
-    return requireNotNull(AgentToolRequirements.find(toolName)) { "Unknown tool card: $id" }
-}
+internal fun toolCardRequirement(id: String): LocalToolRequirement? =
+    AgentToolRequirements.find(actualToolName(id))
 
 internal fun visibleOnCurrentDevice(id: String, rootGranted: Boolean, colorOs: Boolean): Boolean {
-    val requirement = toolCardRequirement(id)
+    // 工具卡片可能比执行器旧一步（工具下线了、说明还在）。认不出来就当它不可见，
+    // 不能因为一张过期卡片把整个页面炸掉。
+    val requirement = toolCardRequirement(id) ?: return false
     return (rootGranted || requirement.rootRequirement != RootRequirement.REQUIRED) &&
         (colorOs || !requirement.colorOs)
 }
@@ -29,7 +29,7 @@ internal fun projectToolGroups(groups: List<ToolGroupUi>, showAll: Boolean, root
 
 /** 普通权限的缺失优先给出可执行的授权入口，查看增强说明本身不会请求 Root。 */
 internal fun toolCardAction(id: String, capabilities: AgentToolCapabilities): AgentToolsAction? {
-    val requirement = toolCardRequirement(id)
+    val requirement = toolCardRequirement(id) ?: return null
     return when (capabilities.unavailableCode(actualToolName(id))) {
         "ROOT_REQUIRED", "DEVICE_UNSUPPORTED" -> AgentToolsAction.OpenEnhancements
         null -> when {

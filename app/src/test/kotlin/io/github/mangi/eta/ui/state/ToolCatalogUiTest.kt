@@ -87,8 +87,8 @@ class ToolCatalogUiTest {
         val operations = buildToolsState(RuntimeEnvironment.getApplication()).groups.first { it.id == "device_direct" }
         assertTrue(operations.tools.any { it.id == "set_flashlight" })
         assertTrue(operations.tools.any { it.id == "create_calendar_event" })
-        assertEquals(RootRequirement.REQUIRED, toolCardRequirement("search_bills").rootRequirement)
-        assertTrue(toolCardRequirement("search_bills").colorOs)
+        assertEquals(RootRequirement.REQUIRED, toolCardRequirement("search_bills")!!.rootRequirement)
+        assertTrue(toolCardRequirement("search_bills")!!.colorOs)
     }
 
     @Test
@@ -103,7 +103,7 @@ class ToolCatalogUiTest {
         val ordinaryCards = projectToolGroups(groups, false, false, false).flatMap { it.tools }
         assertTrue(ordinaryCards.isNotEmpty())
         assertEquals(allCards.filter { card ->
-            val requirement = toolCardRequirement(card.id)
+            val requirement = toolCardRequirement(card.id)!!
             requirement.rootRequirement != RootRequirement.REQUIRED && !requirement.colorOs
         }, ordinaryCards)
     }
