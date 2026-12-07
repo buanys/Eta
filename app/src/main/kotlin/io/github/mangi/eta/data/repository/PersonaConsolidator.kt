@@ -20,7 +20,11 @@ internal class PersonaConsolidator(
 ) {
     suspend fun due(now: Long): Boolean {
         val life = persona.life()
-        return now - life.schedule.consolidate >= INTERVAL_MS
+        val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
+        // 当晚 21 点后，如果今天还没有卡片，就先写一张；否则按 20 小时一次。
+        val missingToday = hour >= 21 && dao.day(dayKey(now)) == null &&
+            now - life.schedule.consolidate > 60L * 60 * 1000
+        return missingToday || now - life.schedule.consolidate >= INTERVAL_MS
     }
 
     suspend fun run(now: Long): Boolean {
