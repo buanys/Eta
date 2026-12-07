@@ -113,7 +113,9 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
                 item { TodayCard(day) }
                 item { SceneLine(life, notes.firstOrNull()) }
                 item { SmallTitle(stringResource(R.string.persona_life_events)) }
-                val todayEvents = events.takeLast(12).reversed()
+                val todayEvents = events.asReversed()
+                    .filter { it.reason.isNotBlank() || it.kind in labelledKinds }
+                    .take(12)
                 if (todayEvents.isEmpty()) {
                     item { EmptyCard(stringResource(R.string.persona_monitor_events_empty)) }
                 } else {
@@ -472,12 +474,25 @@ private fun EventRow(event: PersonaEventEntity) {
     }
 }
 
+/** 没有 reason 也能显示一句人话的事件类型。 */
+private val labelledKinds = setOf(
+    "interaction",
+    "praised",
+    "rebuked",
+    "late_night",
+    "long_session",
+)
+
 @Composable
 private fun eventText(event: PersonaEventEntity): String = when (event.kind) {
     "chat.user" -> stringResource(R.string.persona_life_event_user, event.reason)
     "chat.assistant" -> stringResource(R.string.persona_life_event_self, event.reason)
-    "affect" -> event.reason
     "outreach.delivered" -> stringResource(R.string.persona_life_event_outreach, event.reason)
+    "interaction" -> stringResource(R.string.persona_diary_interaction)
+    "praised" -> stringResource(R.string.persona_diary_praised)
+    "rebuked" -> stringResource(R.string.persona_diary_rebuked, event.reason)
+    "late_night" -> stringResource(R.string.persona_diary_late_night)
+    "long_session" -> stringResource(R.string.persona_diary_long_session)
     else -> event.reason
 }
 

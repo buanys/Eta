@@ -68,10 +68,27 @@ internal class PersonaConsolidator(
         "chat.assistant" -> "我说：${reason.take(40)}".takeIf { reason.isNotBlank() }
         "affect" -> reason.take(40).takeIf { it.isNotBlank() }?.let { "心里：$it" }
         "explore.read" -> "读了：${reason.take(40)}".takeIf { reason.isNotBlank() }
+        "outreach.delivered" -> "我找 TA：${reason.take(40)}".takeIf { reason.isNotBlank() }
+        "interaction" -> "聊了一句"
+        "praised" -> "被夸了一句"
+        "rebuked" -> if (reason.isBlank()) "被怼了一句" else "被怼：${reason.take(40)}"
+        "late_night" -> "凌晨还在聊"
+        "long_session" -> "聊了太久"
         else -> null
     }
 
-    private val interesting = setOf("chat.user", "chat.assistant", "affect", "explore.read")
+    private val interesting = setOf(
+        "chat.user",
+        "chat.assistant",
+        "affect",
+        "explore.read",
+        "outreach.delivered",
+        "interaction",
+        "praised",
+        "rebuked",
+        "late_night",
+        "long_session",
+    )
 
     private fun dayKey(now: Long): String {
         val calendar = Calendar.getInstance().apply {
