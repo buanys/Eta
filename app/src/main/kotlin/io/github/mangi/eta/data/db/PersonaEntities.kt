@@ -117,6 +117,41 @@ internal data class PersonaThreadEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )
 
+/**
+ * 一天一张卡片：晚上整理出来的日记。
+ *
+ * 标题 + 两三句第一人称 + 一句感受 + 值得回头的片段。
+ * 生活区首页就是它——不是"今天数据多少"，是"这一天发生了什么"。
+ */
+@Entity(tableName = "persona_days")
+internal data class PersonaDayEntity(
+    /** 按 5 点切日：2026-12-07 */
+    @PrimaryKey val day: String,
+    val title: String,
+    val summary: String,
+    val feeling: String = "",
+    /** 共同回忆，JSON 数组 */
+    @ColumnInfo(name = "moments_json") val momentsJson: String = "[]",
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
+/** 它自己读的东西。失败也记一条，`ok = 0`——这是它不编的证据。 */
+@Entity(tableName = "persona_notes", indices = [Index(value = ["created_at"])])
+internal data class PersonaNoteEntity(
+    @PrimaryKey val id: String,
+    val topic: String,
+    val title: String,
+    val url: String = "",
+    /** 一句自己的感受 */
+    val feeling: String = "",
+    /** 值不值得跟对方说，0..1 */
+    val share: Double = 0.0,
+    val why: String = "",
+    /** 1 = 真读到了；0 = 搜索或抓取失败 */
+    val ok: Int = 1,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
 /** 一条命的状态：整块 JSON 一行。
  *
  * 不摊成列，是因为这一层会一直长（心情、关系、日程、预算、会话摘要、提出去的话）；

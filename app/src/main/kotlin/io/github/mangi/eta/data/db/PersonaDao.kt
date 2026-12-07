@@ -69,6 +69,29 @@ internal interface PersonaDao {
     @Query("UPDATE persona_threads SET status = :status, updated_at = :now WHERE id = :id")
     suspend fun setThreadStatus(id: String, status: String, now: Long)
 
+    // ---- 日记卡片与读过的 ----
+
+    @Upsert
+    suspend fun upsertDay(day: PersonaDayEntity)
+
+    @Query("SELECT * FROM persona_days ORDER BY day DESC LIMIT :limit")
+    suspend fun days(limit: Int): List<PersonaDayEntity>
+
+    @Query("SELECT * FROM persona_days WHERE day = :day")
+    suspend fun day(day: String): PersonaDayEntity?
+
+    @Upsert
+    suspend fun upsertNote(note: PersonaNoteEntity)
+
+    @Query("SELECT * FROM persona_notes ORDER BY created_at DESC LIMIT :limit")
+    suspend fun notes(limit: Int): List<PersonaNoteEntity>
+
+    @Query("SELECT * FROM persona_notes WHERE ok = 1 ORDER BY created_at DESC LIMIT :limit")
+    suspend fun readNotes(limit: Int): List<PersonaNoteEntity>
+
+    @Query("SELECT COUNT(*) FROM persona_notes WHERE created_at >= :since AND ok = 1")
+    suspend fun countNotesSince(since: Long): Int
+
     // ---- 表达库（P1 使用，表在 v1 就位，避免再加一次迁移） ----
 
     @Insert

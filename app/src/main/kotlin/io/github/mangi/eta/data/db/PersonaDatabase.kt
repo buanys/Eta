@@ -25,8 +25,10 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         PersonaEventEntity::class,
         PersonaLifeEntity::class,
         PersonaThreadEntity::class,
+        PersonaDayEntity::class,
+        PersonaNoteEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 internal abstract class PersonaDatabase : RoomDatabase() {
@@ -45,7 +47,7 @@ internal abstract class PersonaDatabase : RoomDatabase() {
         private fun build(context: Context): PersonaDatabase =
             Room.databaseBuilder(context, PersonaDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         /**
@@ -56,6 +58,37 @@ internal abstract class PersonaDatabase : RoomDatabase() {
          */
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /**
+         * v4 → v5：日记卡片与读过的。
+         *
+         * 两张表都是"历史"，只追加；日记按天一张（同一天重写就覆盖），
+         * 读过的连失败记录一起留——那是它不编的证据。
+         */
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV5(connection)
+        }
+
+        internal fun migrateToV5(connection: SQLiteConnection) {
+            connection.exec(
+                "CREATE TABLE IF NOT EXISTS `persona_days` (" +
+                    "`day` TEXT NOT NULL, `title` TEXT NOT NULL, `summary` TEXT NOT NULL, " +
+                    "`feeling` TEXT NOT NULL DEFAULT '', `moments_json` TEXT NOT NULL DEFAULT '[]', " +
+                    "`created_at` INTEGER NOT NULL, PRIMARY KEY(`day`))",
+            )
+            connection.exec(
+                "CREATE TABLE IF NOT EXISTS `persona_notes` (" +
+                    "`id` TEXT NOT NULL, `topic` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                    "`url` TEXT NOT NULL DEFAULT '', `feeling` TEXT NOT NULL DEFAULT '', " +
+                    "`share` REAL NOT NULL DEFAULT 0, `why` TEXT NOT NULL DEFAULT '', " +
+                    "`ok` INTEGER NOT NULL DEFAULT 1, `created_at` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_persona_notes_created_at` " +
+                    "ON `persona_notes` (`created_at`)",
+            )
         }
 
         /**

@@ -103,6 +103,15 @@ internal class PersonaRepository(
 
     // ---- 状态与事件 ----
 
+    /** 只记一条事件：日记卡片要靠它还原「今天说了什么」。 */
+    suspend fun log(kind: String, reason: String, sessionId: String? = null) {
+        if (reason.isBlank()) return
+        store.update(sessionId) { life, sink ->
+            sink.log(kind = kind, reason = reason, sessionId = sessionId)
+            life
+        }
+    }
+
     suspend fun current(): PersonaSnapshot = snapshot()
 
     /**

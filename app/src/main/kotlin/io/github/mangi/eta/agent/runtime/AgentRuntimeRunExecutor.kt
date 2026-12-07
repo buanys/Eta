@@ -63,6 +63,7 @@ import io.github.mangi.eta.data.repository.PersonaRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.PersonaDigestService
 import io.github.mangi.eta.data.repository.PersonaMemoryBridge
+import io.github.mangi.eta.data.repository.PersonaTick
 import io.github.mangi.eta.agent.persona.PersonaDigestClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -605,6 +606,8 @@ internal class AgentRuntimeRunExecutor(
                     runBlocking {
                         val dao = PersonaDatabase.get(appContext).personaDao()
                         val persona = PersonaRepository(dao)
+                        persona.log("chat.user", request.prompt.take(60), conversationId)
+                        persona.log("chat.assistant", completedResponse.content.take(60), conversationId)
                         if (batch != null) persona.learnExpressions(batch, PERSONA_SCOPE, now)
                         if (longSession) persona.record(PersonaEventKind.LONG_SESSION, "聊了四十多轮")
                         // 每轮抽取：这轮对它是件事就记下来（心情、关系、进行中的事、记忆）。
@@ -620,6 +623,14 @@ internal class AgentRuntimeRunExecutor(
                             PersonaMemoryBridge(
                                 MemoryRepository.forScope(appContext, runProfile.memoryScope),
                             ).apply(ops.memories)
+                        }
+                        // 后台推进：整理 / 读点东西。放独立线程，不拖住这一轮的收尾。
+                        kotlin.concurrent.thread(name = "persona-tick", isDaemon = true) {
+                            runCatching {
+                                runBlocking {
+                                    PersonaTick.create(request.config, dao, appContext).run()
+                                }
+                            }
                         }
                     }
                 }.onFailure { throwable ->
