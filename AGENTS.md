@@ -151,19 +151,23 @@ App / 语音 / 定时
 `androidx.sqlite:sqlite-bundled`（自带 SQLite）。原因：系统 SQLite 不一定编了
 fts5，而给 Room 设 `BundledSQLiteDriver` 会要求重写主库全部历史迁移。
 
-记忆库当前 **v2**（v1 只有基础条目字段）：
+记忆库当前 **v3**（v1 只有基础条目字段）：
 
 ```
 1 → 2   importance / strength / expires_at / pinned 四列
         + last_hit_at、hit_count 清零（v1 记的是「注入」，语义不同）
         + 更新触发器从裸 AFTER UPDATE 收窄到 OF content
+2 → 3   memory_edges 联想边表 + a、b 各一个索引（全部 IF NOT EXISTS）
 ```
 
 表：`memory_entries`（kind / confidence / importance / strength / expires_at /
 pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只记事件不记内容）、
-`memory_fts`（FTS5 trigram + 三触发器）。
-读注入在 `MemoryInjectionBuilder`（`build` 取数、`assemble` 纯函数），写通过
-`MemoryRepository.forScope(scope)`，启动时 `MemoryMaintenance` 归档一次。
+`memory_fts`（FTS5 trigram + 三触发器）、
+`memory_edges`（无向单行，强制 `a < b`；kind = semantic / hebbian / explicit）。
+读注入在 `MemoryInjectionBuilder`（`build` 取数含图臂、`assemble` 纯函数），写通过
+`MemoryRepository.forScope(scope)`，启动时 `MemoryMaintenance` 归档 + 剪弱边。
+共激活由 `recordCoactivation` 记赫布边，公式全在 `agent/memory/MemoryEdgeMath`
+（纯函数，`MemoryEdgeMathTest` 覆盖）。
 `class`（rule / observation / guess）**不落库**，由 `kind` 派生。
 
 ---

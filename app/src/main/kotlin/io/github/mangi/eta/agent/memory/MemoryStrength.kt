@@ -41,6 +41,14 @@ internal object MemoryStrength {
         return entry.strength * exp(-days / tau)
     }
 
+    /** 实体投影版：维护任务只拿得到原始字段，用同一套公式算留存。 */
+    fun current(kind: String, strength: Double, createdAt: Long, lastHitAt: Long?, now: Long): Double {
+        val tau = tauDays(MemoryKind.fromWire(kind)) ?: return strength
+        val base = lastHitAt ?: createdAt
+        val days = (now - base).coerceAtLeast(0L) / DAY_MS
+        return strength * exp(-days / tau)
+    }
+
     /** 逻辑遗忘：不注入，但条目还在，问到仍能搜到。 */
     fun forgotten(entry: MemoryEntry, now: Long): Boolean {
         if (entry.pinned != 0) return false

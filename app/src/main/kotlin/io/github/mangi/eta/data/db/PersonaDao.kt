@@ -1,0 +1,57 @@
+package io.github.mangi.eta.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Upsert
+
+@Dao
+internal interface PersonaDao {
+    @Query("SELECT * FROM persona_profile WHERE id = 0")
+    suspend fun profile(): PersonaProfileEntity?
+
+    @Upsert
+    suspend fun upsertProfile(profile: PersonaProfileEntity)
+
+    @Query("SELECT * FROM persona_state WHERE id = 0")
+    suspend fun state(): PersonaStateEntity?
+
+    @Upsert
+    suspend fun upsertState(state: PersonaStateEntity)
+
+    @Insert
+    suspend fun insertEvent(event: PersonaEventEntity)
+
+    @Query("SELECT COUNT(*) FROM persona_events WHERE kind = 'interaction'")
+    suspend fun interactionCount(): Int
+
+    @Query("SELECT * FROM persona_events ORDER BY created_at DESC LIMIT :limit")
+    suspend fun recentEvents(limit: Int): List<PersonaEventEntity>
+
+    /** 事件表只用于解释，留最近 [keep] 条即可。 */
+    @Query(
+        "DELETE FROM persona_events WHERE id NOT IN " +
+            "(SELECT id FROM persona_events ORDER BY created_at DESC LIMIT :keep)",
+    )
+    suspend fun pruneEvents(keep: Int): Int
+
+    // ---- 表达库（P1 使用，表在 v1 就位，避免再加一次迁移） ----
+
+    @Insert
+    suspend fun insertExpression(expression: PersonaExpressionEntity): Long
+
+    @Query("SELECT * FROM persona_expressions WHERE scope = :scope")
+    suspend fun expressions(scope: String): List<PersonaExpressionEntity>
+
+    @Query("SELECT * FROM persona_expressions WHERE id = :id")
+    suspend fun expression(id: Long): PersonaExpressionEntity?
+
+    @Query("UPDATE persona_expressions SET weight = :weight, hits = hits + 1, last_hit_at = :at WHERE id = :id")
+    suspend fun touchExpression(id: Long, weight: Double, at: Long)
+
+    @Query("DELETE FROM persona_expressions WHERE id = :id")
+    suspend fun deleteExpression(id: Long)
+
+    @Query("DELETE FROM persona_expressions WHERE weight < :minWeight AND (last_hit_at IS NULL OR last_hit_at < :before)")
+    suspend fun pruneExpressions(minWeight: Double, before: Long): Int
+}

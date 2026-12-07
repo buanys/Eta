@@ -33,6 +33,7 @@ import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
+import io.github.mangi.eta.agent.model.PersonaContextProjection
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.AgentPromptBuilder
@@ -128,6 +129,7 @@ internal object AgentModelClient {
         roleplayContext: RoleplayRunContext? = null,
         rewriteReply: Boolean = false,
         assistantScreenContext: String = "",
+        personaContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
@@ -182,6 +184,7 @@ internal object AgentModelClient {
         } else if (!compactOnly) {
             messages.getJSONObject(messages.length() - 1).put("_eta_message_id", initialUserMessageId)
             AssistantScreenContextProjection.attach(messages.getJSONObject(messages.length() - 1), assistantScreenContext)
+            PersonaContextProjection.attach(messages.getJSONObject(messages.length() - 1), personaContext)
         }
         if (!compactOnly && config.providerType == ProviderTypes.GEMINI) {
             GeminiEphemeralState.markRunStart(messages.getJSONObject(messages.length() - 1))
@@ -460,6 +463,8 @@ internal object AgentModelClient {
         val summaryThroughUserTurn: Int = 0,
         val messageId: String = "",
         val compactionArchiveId: String = "",
+        /** 压缩摘要里逐字保留的用户约束，JSON 数组文本；不参与有损摘要。 */
+        val pinnedConstraints: String = "",
     )
 
     fun interface ToolExecutor {

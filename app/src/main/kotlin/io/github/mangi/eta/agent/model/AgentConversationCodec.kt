@@ -52,6 +52,9 @@ internal object AgentConversationCodec {
                 if (message.compactionArchiveId.isNotBlank()) {
                     target.put("_eta_compaction_archive_id", message.compactionArchiveId)
                 }
+                if (message.pinnedConstraints.isNotBlank()) {
+                    target.put("_eta_pinned_constraints", JSONTokener(message.pinnedConstraints).nextValue())
+                }
                 when {
                     message.contentJson.isNotBlank() ->
                         target.put("content", JSONTokener(message.contentJson).nextValue())
@@ -77,6 +80,7 @@ internal object AgentConversationCodec {
             compactedUserTurns = message.optInt("_eta_compacted_users"),
             summaryThroughUserTurn = message.optInt("_eta_summary_through_user"),
             compactionArchiveId = message.optString("_eta_compaction_archive_id"),
+            pinnedConstraints = message.optJSONArray("_eta_pinned_constraints")?.toString().orEmpty(),
             content = (contentValue as? String).orEmpty(),
             contentJson = if (
                 contentValue == null ||

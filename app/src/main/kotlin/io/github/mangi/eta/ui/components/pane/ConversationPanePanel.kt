@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.voice.AssistantConversation
+import io.github.mangi.eta.ui.model.ConversationModeUi
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
 import top.yukonga.miuix.kmp.basic.Card
@@ -123,6 +125,7 @@ internal fun ConversationPanePanel(
     onConversationRename: (ConversationSummaryUi) -> Unit,
     onConversationExport: (ConversationSummaryUi) -> Unit,
     onConversationDelete: (ConversationSummaryUi) -> Unit,
+    onOpenPersonaMonitor: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenModelProviders: () -> Unit,
     onOpenTools: () -> Unit,
@@ -135,7 +138,22 @@ internal fun ConversationPanePanel(
     // state.conversations 已由 AgentAppState 按标题、预览与消息内容过滤。
     val query = state.searchQuery.trim()
     val isSearching = query.isNotBlank()
-    val groups = remember(state.conversations) { state.conversations.groupForDrawer() }
+    val groups = remember(state.conversations) {
+        state.conversations
+            .filterNot { it.id == AssistantConversation.ID }
+            .groupForDrawer()
+    }
+    // 个人助理是特权会话：固定第一行，不参与日期分组、置顶排序与搜索结果。
+    val assistantConversationId = AssistantConversation.ID
+    val assistantTitle = stringResource(R.string.assistant_conversation_title)
+    val assistantConversation = state.conversations.firstOrNull { it.id == assistantConversationId }
+    val assistantSummary = assistantConversation ?: ConversationSummaryUi(
+        id = assistantConversationId,
+        title = assistantTitle,
+        preview = "",
+        timeLabel = "",
+        mode = ConversationModeUi.Chat,
+    )
     val containerColor = conversationPaneContainerColor()
     val paneBackdrop = rememberGlassBackdrop(containerColor)
     val barInsets = remember { PaneBarInsets() }
@@ -201,6 +219,31 @@ internal fun ConversationPanePanel(
                                 }
                             }
 
+                            item(key = "section-assistant") {
+                                ConversationSectionHeader(
+                                    label = stringResource(R.string.conversation_section_assistant),
+                                    isFirstSection = true,
+                                    hasWorkbenchAbove = !isSearching,
+                                )
+                            }
+                            item(key = "assistant-conversation") {
+                                ConversationHistoryRow(
+                                    conversation = assistantSummary,
+                                    selected = assistantSummary.id == state.selectedConversationId,
+                                    backdrop = paneBackdrop,
+                                    onClick = { onConversationSelected(assistantSummary.id) },
+                                    onTogglePin = {},
+                                    onRename = { onConversationRename(assistantSummary) },
+                                    onExport = { onConversationExport(assistantSummary) },
+                                    onDelete = {},
+                                    allowPin = false,
+                                    allowDelete = false,
+                                    showMenu = assistantConversation != null,
+                                    alwaysShowMenu = true,
+                                    openPersonaMonitor = onOpenPersonaMonitor,
+                                )
+                            }
+
                             if (state.conversations.isEmpty()) {
                                 item(key = "pane_empty_conversations") {
                                     EmptyConversations(isSearching = isSearching)
@@ -209,8 +252,8 @@ internal fun ConversationPanePanel(
                                 groups.forEachIndexed { groupIndex, group ->
                                     item(key = "section-${group.section}") {
                                         ConversationSectionHeader(
-                                            group = group,
-                                            isFirstSection = groupIndex == 0,
+                                            label = group.localizedLabel(),
+                                            isFirstSection = false,
                                             hasWorkbenchAbove = !isSearching,
                                         )
                                     }
@@ -406,11 +449,10 @@ private fun WorkbenchRow(entry: WorkbenchEntry) {
 
 @Composable
 private fun ConversationSectionHeader(
-    group: ConversationDrawerGroup,
+    label: String,
     isFirstSection: Boolean,
     hasWorkbenchAbove: Boolean,
 ) {
-    val label = group.localizedLabel()
     val topPadding = when {
         isFirstSection && hasWorkbenchAbove -> ConversationPanelMetrics.FirstSectionTopPadding
         isFirstSection -> 8.dp
@@ -447,6 +489,11 @@ private fun ConversationHistoryRow(
     onRename: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
+    allowPin: Boolean = true,
+    allowDelete: Boolean = true,
+    showMenu: Boolean = true,
+    alwaysShowMenu: Boolean = false,
+    openPersonaMonitor: (() -> Unit)? = null,
 ) {
     var showActionMenu by remember { mutableStateOf(false) }
     var rowBounds by remember { mutableStateOf(Rect.Zero) }
@@ -564,7 +611,7 @@ private fun ConversationHistoryRow(
                 )
             }
 
-            if (selected) {
+            if (showMenu && (selected || alwaysShowMenu)) {
                 val moreLabel = stringResource(R.string.action_more)
                 Box(
                     modifier = Modifier
@@ -620,14 +667,26 @@ private fun ConversationHistoryRow(
         val deleteText = stringResource(R.string.action_delete)
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: backdrop
         val menuContent: @Composable ColumnScope.() -> Unit = {
-            GlassPopupItem(
-                text = pinText,
-                icon = MiuixIcons.Glass.Pin,
-                onClick = {
-                    showActionMenu = false
-                    onTogglePin()
-                },
-            )
+            if (allowPin) {
+                GlassPopupItem(
+                    text = pinText,
+                    icon = MiuixIcons.Glass.Pin,
+                    onClick = {
+                        showActionMenu = false
+                        onTogglePin()
+                    },
+                )
+            }
+            if (openPersonaMonitor != null) {
+                GlassPopupItem(
+                    text = stringResource(R.string.persona_monitor_title),
+                    icon = MiuixIcons.Glass.GridView,
+                    onClick = {
+                        showActionMenu = false
+                        openPersonaMonitor()
+                    },
+                )
+            }
             GlassPopupItem(
                 text = renameText,
                 icon = MiuixIcons.Glass.Edit,
@@ -644,22 +703,24 @@ private fun ConversationHistoryRow(
                     onExport()
                 },
             )
-            HorizontalDivider(
-                modifier = Modifier.padding(
-                    horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
-                    vertical = GlassPopupDefaults.DividerPaddingVertical,
-                ),
-                thickness = GlassPopupDefaults.DividerThickness,
-            )
-            GlassPopupItem(
-                text = deleteText,
-                icon = MiuixIcons.Glass.Delete,
-                contentColor = MiuixTheme.colorScheme.error,
-                onClick = {
-                    showActionMenu = false
-                    onDelete()
-                },
-            )
+            if (allowDelete) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(
+                        horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
+                        vertical = GlassPopupDefaults.DividerPaddingVertical,
+                    ),
+                    thickness = GlassPopupDefaults.DividerThickness,
+                )
+                GlassPopupItem(
+                    text = deleteText,
+                    icon = MiuixIcons.Glass.Delete,
+                    contentColor = MiuixTheme.colorScheme.error,
+                    onClick = {
+                        showActionMenu = false
+                        onDelete()
+                    },
+                )
+            }
         }
         TopLayer {
             if (selected) {

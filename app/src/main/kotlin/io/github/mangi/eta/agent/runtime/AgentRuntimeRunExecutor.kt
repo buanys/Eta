@@ -11,6 +11,11 @@ import io.github.mangi.eta.core.trace.TraceFeature
 import io.github.mangi.eta.core.trace.TraceSpanName
 import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.PersonaDatabase
+import io.github.mangi.eta.agent.persona.PersonaEventKind
+import io.github.mangi.eta.agent.persona.PersonaHints
+import io.github.mangi.eta.agent.persona.PersonaProfile
+import io.github.mangi.eta.agent.persona.PersonaSessionBuffer
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
@@ -53,6 +58,7 @@ import io.github.mangi.eta.data.repository.AgentMemorySnapshot
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.data.repository.MemoryRepository
+import io.github.mangi.eta.data.repository.PersonaRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -179,6 +185,39 @@ internal class AgentRuntimeRunExecutor(
             // 助理用自己的记忆文件，且不受 App 侧记忆开关影响：
             // 它记的是「这个人怎么用手机」，和 App 里做事的记忆是两回事。
             val runProfile = AgentRunProfile.resolve(request.handoff?.source)
+            // 人格状态只在个人助理入口生效：普通对话不读也不写。
+            var personaContext = ""
+            var personaIdentity = ""
+            if (runProfile === AgentRunProfile.ASSISTANT) {
+                val personaResult = runCatching {
+                    runBlocking {
+                        val persona = PersonaRepository(PersonaDatabase.get(appContext).personaDao())
+                        val identity = runCatching { persona.identityBlock() }.getOrDefault("")
+                        val prompt = request.prompt
+                        val detected = PersonaHints.detect(prompt)
+                        var snapshot = persona.record(
+                            kind = detected ?: PersonaEventKind.INTERACTION,
+                            reason = if (detected == null) "" else prompt.take(60),
+                        )
+                        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                        if (PersonaHints.isLateNight(hour)) {
+                            snapshot = persona.record(PersonaEventKind.LATE_NIGHT, "凌晨还在聊")
+                        }
+                        val now = System.currentTimeMillis()
+                        val expression = runCatching { persona.sampleExpression(PERSONA_SCOPE, now) }.getOrNull()
+                        val drift = PersonaSessionBuffer.consumeDrift()
+                        PersonaHints.compose(PersonaHints.hint(snapshot), expression, drift) to identity
+                    }
+                }
+                personaResult.onSuccess { (hint, identity) ->
+                    personaContext = hint
+                    personaIdentity = identity
+                }.onFailure { throwable ->
+                    AndroidAgentLogger.warnThrottled("persona_state_failed") {
+                        "Persona state unavailable: type=${throwable.safeLogType()}"
+                    }
+                }
+            }
             // 优先读条目化的 memory.db；为空时回落到 Markdown 快照。
             // 迁移（M6）还没做，回落保证切换过程中不会突然失忆。
             val memoryInjection: InjectedMemory? = when {
@@ -487,7 +526,16 @@ internal class AgentRuntimeRunExecutor(
                 }
             }
             val completedResponse = AgentModelClient.complete(
-                config = request.config,
+                config = if (personaIdentity.isBlank()) {
+                    request.config
+                } else {
+                    // 人格卡拼在系统提示最前：只有用户改卡才会变，前缀缓存不受影响。
+                    request.config.copy(
+                        systemPrompt = listOf(request.config.systemPrompt, personaIdentity)
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n\n"),
+                    )
+                },
                 sessionId = request.effectiveModelSessionId,
                 operationId = request.runId,
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
@@ -510,7 +558,11 @@ internal class AgentRuntimeRunExecutor(
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
-                extraSystemContext = scheduledRunContext?.buildSystemGuidance().orEmpty(),
+                personaContext = personaContext,
+                extraSystemContext = listOfNotNull(
+                    scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                    personaIdentity.takeIf { it.isNotBlank() },
+                ).joinToString("\n\n"),
                 toolFilter = scheduledToolFilter,
                 toolExecutor = runToolExecutor,
                 images = request.images,
@@ -538,6 +590,24 @@ internal class AgentRuntimeRunExecutor(
                 val injected = memoryInjection ?: return@runCatching
                 val used = MemoryUsageJudge.usedIds(injected.injection.items, completedResponse.content)
                 if (used.isNotEmpty()) runBlocking { injected.repository.recordUsage(used) }
+            }
+            // 人格只在助理入口生长：学口吻、记长会话、查漂移。
+            if (runProfile === AgentRunProfile.ASSISTANT) {
+                runCatching {
+                    val now = System.currentTimeMillis()
+                    PersonaSessionBuffer.checkDrift(PERSONA_SCOPE)
+                    val longSession = PersonaSessionBuffer.noteTurn(now)
+                    val batch = PersonaSessionBuffer.recordReply(PERSONA_SCOPE, completedResponse.content, now)
+                    runBlocking {
+                        val persona = PersonaRepository(PersonaDatabase.get(appContext).personaDao())
+                        if (batch != null) persona.learnExpressions(batch, PERSONA_SCOPE, now)
+                        if (longSession) persona.record(PersonaEventKind.LONG_SESSION, "聊了四十多轮")
+                    }
+                }.onFailure { throwable ->
+                    AndroidAgentLogger.warnThrottled("persona_learn_failed") {
+                        "Persona learning skipped: type=${throwable.safeLogType()}"
+                    }
+                }
             }
             AgentRuntimeWire.RunResult(
                 runId = request.runId,
@@ -686,6 +756,8 @@ internal class AgentRuntimeRunExecutor(
     }
 
     companion object {
+        private const val PERSONA_SCOPE = "assistant"
+
         internal fun supportsHistoryTool(operation: String): Boolean =
             operation == AgentRuntimeWire.OP_CHAT || operation == AgentRuntimeWire.OP_COMPACT
 

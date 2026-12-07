@@ -58,9 +58,11 @@ import io.github.mangi.eta.core.trace.TraceFeature
 import io.github.mangi.eta.core.trace.TraceSpanName
 import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
-import io.github.mangi.eta.agent.runtime.AgentConversationIdentity
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import org.json.JSONArray
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.ConversationEntity
+import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -142,7 +144,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
      * 语音助手固定使用同一个会话。唤起、退出、再唤起都应该接着上一次，
      * 而不是每次生成一个新的随机 key 然后从零开始。
      */
-    private val conversationKey = "eta_assistant"
+    private val conversationKey = AssistantConversation.ID
 
     /** 面板上最多铺多少条历史，避免长会话一次渲染过多。 */
     private val uiHistoryLimit = 60
@@ -535,10 +537,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
      */
     private suspend fun restoreConversationHistory() {
         if (conversationHistory.isNotEmpty()) return
-        val conversationId = AgentConversationIdentity.archiveConversationId(
-            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
-            conversationKey,
-        )
+        val conversationId = AssistantConversation.ID
         val rows = runCatching {
             EtaDatabase.get(this).conversationDao().legacyMessageRowsPage(conversationId, 400, 0)
         }.getOrNull().orEmpty()
@@ -566,11 +565,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val answer = result.content.ifBlank {
             result.transcript.lastOrNull { it.role == "assistant" }?.content.orEmpty()
         }
-        if (answer.isBlank()) return
-        val conversationId = AgentConversationIdentity.archiveConversationId(
-            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
-            conversationKey,
-        )
+        // 特权会话：固定 id 落库，不按来源哈希。失败也留痕，不能让「已停止」等于没发生过。
+        val conversationId = AssistantConversation.ID
         val dao = EtaDatabase.get(this).conversationDao()
         val now = System.currentTimeMillis()
         runCatching {
@@ -579,7 +575,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 ConversationEntity(
                     id = conversationId,
                     title = existing?.title?.takeIf { it.isNotBlank() }
-                        ?: prompt.trim().take(20).ifBlank { "语音助手" },
+                        ?: prompt.trim().take(20).ifBlank { getString(R.string.assistant_conversation_title) },
                     thinkingEnabled = existing?.thinkingEnabled ?: false,
                     reasoningEffort = existing?.reasoningEffort ?: ReasoningEffort.DEFAULT.wireValue,
                     appliedRuntimeRunIdsJson = existing?.appliedRuntimeRunIdsJson ?: "[]",
@@ -601,15 +597,31 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     content = prompt,
                 ),
             )
+            val reply = answer.ifBlank {
+                result.error?.takeIf { it.isNotBlank() } ?: getString(R.string.assistant_run_no_reply)
+            }
             dao.insertMessageRow(
                 ConversationMessageEntity(
                     id = "assistant-${result.runId}",
                     conversationId = conversationId,
                     sortIndex = index,
                     type = "assistant",
-                    content = answer,
+                    content = reply,
                 ),
             )
+            // 上下文快照一并落库，否则从主界面接着聊会丢掉语音侧的历史。
+            result.contextSnapshot?.let { snapshot ->
+                val history = JSONArray().also { array ->
+                    snapshot.messages.forEach { array.put(AgentConversationCodec.toJsonObject(it)) }
+                }.toString()
+                dao.insertContextCheckpointRow(
+                    ConversationContextCheckpointEntity(
+                        conversationId = conversationId,
+                        historyJson = history,
+                        journalJson = history,
+                    ),
+                )
+            }
         }.onFailure { failure ->
             AndroidAgentLogger.warnThrottled("voice_persist_failed") {
                 "语音会话落库失败 run=${result.runId}: ${failure.javaClass.simpleName}"
@@ -625,10 +637,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
      * 只取最近 [uiHistoryLimit] 条，长会话不会一次铺满。
      */
     private suspend fun restoreUiMessages() {
-        val conversationId = AgentConversationIdentity.archiveConversationId(
-            AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE,
-            conversationKey,
-        )
+        val conversationId = AssistantConversation.ID
         val rows = runCatching {
             EtaDatabase.get(this).conversationDao().recentMessageRows(conversationId, uiHistoryLimit)
         }.getOrNull().orEmpty().reversed()

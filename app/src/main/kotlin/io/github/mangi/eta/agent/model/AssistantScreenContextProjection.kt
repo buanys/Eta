@@ -16,6 +16,12 @@ internal object AssistantScreenContextProjection {
         if (context.isNotBlank()) message.put(KEY, bound(context))
     }
 
+    /** 压缩保留下来的消息也要把屏幕上下文带过去，否则尾部会丢掉本轮的应用内容。 */
+    fun copy(source: JSONObject, target: JSONObject) {
+        if (!source.has(KEY)) return
+        target.put(KEY, source.optString(KEY))
+    }
+
     /** 仅投影到 Provider 请求，不把自动采集内容拼进用户原话或持久上下文。 */
     fun project(messages: JSONArray): JSONArray {
         if ((0 until messages.length()).none { messages.optJSONObject(it)?.has(KEY) == true }) return messages

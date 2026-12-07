@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
+import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.agent.voice.AssistantConversation
 import io.github.mangi.eta.core.trace.TraceFeature
 import io.github.mangi.eta.core.trace.TraceSpanName
 import io.github.mangi.eta.core.trace.startTraceSpan
@@ -842,7 +844,7 @@ internal class AgentAppState(
 
         for (archivedRun in archivedRuns) {
             val payload = AgentExternalArchivePayload.from(archivedRun.handoff.payload) ?: continue
-            val conversationId = archiveConversationId(archivedRun.handoff.source, payload.conversationKey)
+            val conversationId = conversationIdForHandoff(archivedRun.handoff.source, payload.conversationKey)
             val saved = withLoadedConversations(setOf(conversationId)) {
                 val importedRunId = withContext(Dispatchers.Main) {
                     importExternalRun(archivedRun).also { refreshConversationSummaries() }
@@ -855,8 +857,42 @@ internal class AgentAppState(
         }
     }
 
-    suspend fun openAssistantConversation(conversationKey: String): Boolean =
-        openArchivedConversation(AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE, conversationKey)
+    /**
+     * 外部入口会话的落库 id：语音助理固定用 [AssistantConversation.ID]，
+     * 其余入口仍按「来源 + key」哈希，避免不同入口串会话。
+     */
+    private fun conversationIdForHandoff(source: String, conversationKey: String): String =
+        if (source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE) {
+            AssistantConversation.ID
+        } else {
+            archiveConversationId(source, conversationKey)
+        }
+
+    /** 打开个人助理的特权会话。
+     *
+     * 浮层直接按固定 id 落库，不走「来源 + key 哈希」的归档路径；这里只把内存状态补齐再选中。
+     * 会话不存在时返回 false，由调用方提示，而不是伪造一条新对话。
+     */
+    suspend fun openAssistantConversation(): Boolean {
+        val conversationId = AssistantConversation.ID
+        val known = withContext(Dispatchers.Main.immediate) { conversationsById[conversationId] != null }
+        if (!known) {
+            val row = withContext(Dispatchers.IO) {
+                EtaDatabase.get(appContext).conversationDao().conversationMetadataRow(conversationId)
+            } ?: return false
+            withContext(Dispatchers.Main.immediate) {
+                conversationsById = conversationsById + (
+                    conversationId to emptyChatState(defaultReasoningEffort(null))
+                )
+                conversationTitles = conversationTitles + (conversationId to row.title)
+                conversationUpdatedAt = conversationUpdatedAt + (conversationId to row.updatedAt)
+                refreshConversationSummaries()
+            }
+        }
+        ensureConversationLoaded(conversationId)
+        withContext(Dispatchers.Main.immediate) { selectConversation(conversationId) }
+        return withContext(Dispatchers.Main.immediate) { selectedConversationId == conversationId }
+    }
 
     /** 打开外部入口按 [source] 与 [conversationKey] 归档的会话；先导入尚未入库的归档结果。 */
     suspend fun openArchivedConversation(source: String, conversationKey: String): Boolean {
@@ -981,10 +1017,7 @@ internal class AgentAppState(
         val runId = archivedRun.result.runId.ifBlank { archivedRun.handoff.id }
         if (runId.isBlank()) return null
         val payload = AgentExternalArchivePayload.from(archivedRun.handoff.payload) ?: return null
-        val conversationId = archiveConversationId(
-            source = archivedRun.handoff.source,
-            conversationKey = payload.conversationKey,
-        )
+        val conversationId = conversationIdForHandoff(archivedRun.handoff.source, payload.conversationKey)
         val archivedEffort = payload.reasoningEffort
             ?: payload.thinkingEnabled?.let(ReasoningEffort::fromLegacy)
             ?: defaultReasoningEffort(null)
@@ -1431,6 +1464,8 @@ internal class AgentAppState(
     }
 
     fun deleteConversation(conversationId: String) {
+        // 个人助理是特权会话，可以重命名，但不允许删除。
+        if (conversationId == AssistantConversation.ID) return
         val runId = runStore.activeRunId(conversationId)
         if (runId != null) {
             pendingConversationDeletes.add(conversationId)

@@ -36,6 +36,18 @@ class MemoryRepositoryTest {
     )
 
     @Test
+    fun `entries sharing a subject are linked with a semantic edge`() = runBlocking {
+        val dao = FakeMemoryDao()
+        val repo = repo(dao)
+        repo.add(draft(content = "老大喜欢美式", subject = "topic:咖啡"))
+        repo.add(draft(content = "老大不喜欢拿铁", subject = "topic:咖啡"))
+        val edge = dao.edges.values.single()
+        assertEquals("semantic", edge.kind)
+        assertEquals(0.7, edge.w, 1e-9)
+        assertTrue(edge.a < edge.b)
+    }
+
+    @Test
     fun `model cannot write a fact directly`() = runBlocking {
         val dao = FakeMemoryDao()
         val result = repo(dao).add(draft(source = MemorySource.MODEL))

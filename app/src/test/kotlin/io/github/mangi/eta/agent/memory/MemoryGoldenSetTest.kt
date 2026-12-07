@@ -158,12 +158,12 @@ class MemoryGoldenSetTest {
     }
 
     @Test
-    fun `identity section is capped at twelve`() {
+    fun `identity section is capped at three`() {
         val many = (1..20).map {
             mem("f$it", MemoryKind.FACT, "user", "第 $it 条关于老大的事实")
         }
         val injection = MemoryInjectionBuilder.assemble(many, emptyList(), 128_000, now)
-        assertEquals(12, injection.items.size)
+        assertEquals(3, injection.items.size)
     }
 
     @Test

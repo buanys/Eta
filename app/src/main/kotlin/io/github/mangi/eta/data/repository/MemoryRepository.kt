@@ -2,9 +2,15 @@ package io.github.mangi.eta.data.repository
 
 import android.content.Context
 import androidx.sqlite.db.SimpleSQLiteQuery
+import io.github.mangi.eta.agent.memory.MemoryConflictDetector
+import io.github.mangi.eta.agent.memory.MemoryEdgeMath
+import io.github.mangi.eta.agent.memory.MemoryPiiRedactor
+import io.github.mangi.eta.agent.memory.MemoryTextSanitizer
 import io.github.mangi.eta.data.db.MemoryAuditEntity
 import io.github.mangi.eta.data.db.MemoryDao
 import io.github.mangi.eta.data.db.MemoryDatabase
+import io.github.mangi.eta.data.db.MemoryEdgeEntity
+import io.github.mangi.eta.data.db.MemoryEdgeRank
 import io.github.mangi.eta.data.db.MemoryEntryEntity
 import io.github.mangi.eta.data.model.MemoryClass
 import io.github.mangi.eta.data.model.MemoryDraft
@@ -97,9 +103,10 @@ internal class MemoryRepository(
     // ---- 写 ----
 
     /**
-     * 写入流程：闸门 → 禁忌 → 去重 → 冲突 → 落库。
+     * 写入流程：闸门 → 清洗 → 脱敏 → 禁忌 → 去重 → 冲突 → 落库。
      *
      * 每一步拒绝都要说明原因，否则调用方无法修正，只会反复撞同一堵墙。
+     * 清洗、脱敏、冲突判定任一步抛异常都中止写入——宁可不存，也不存明文、不存半条。
      */
     suspend fun add(draft: MemoryDraft): MemoryWriteResult {
         val cap = confidenceCap(draft.kind, draft.source)
@@ -114,14 +121,38 @@ internal class MemoryRepository(
         }
         val subject = draft.subject.trim()
         subjectError(subject)?.let { return MemoryWriteResult.Rejected(it) }
-        if (hitsTaboo(draft)) return MemoryWriteResult.Rejected("命中该作用域内的禁忌")
+
+        // 写入治理第一步：剥思考段、丢工具原始返回、超长截断。
+        val sanitized = try {
+            MemoryTextSanitizer.sanitize(draft.content)
+        } catch (error: Exception) {
+            return MemoryWriteResult.Rejected("写入中止：清洗失败（${error.reasonText()}）")
+        }
+        if (sanitized.dropped) {
+            return MemoryWriteResult.Rejected(
+                when (sanitized.reason) {
+                    MemoryTextSanitizer.REASON_EMPTY -> "清洗后内容为空，未写入"
+                    MemoryTextSanitizer.REASON_TOOL_PAYLOAD -> "内容看着像工具原始返回（JSON），未写入"
+                    else -> "内容未通过清洗：${sanitized.reason}"
+                },
+            )
+        }
+        // 第二步：脱敏。这一步失败整条不写——脱敏漏掉等于把明文写进库。
+        val content = try {
+            MemoryPiiRedactor.redact(sanitized.text)
+        } catch (error: Exception) {
+            return MemoryWriteResult.Rejected("写入中止：脱敏失败（${error.reasonText()}）")
+        }
+        val scrubbed = draft.copy(content = content)
+
+        if (hitsTaboo(scrubbed)) return MemoryWriteResult.Rejected("命中该作用域内的禁忌")
 
         val now = System.currentTimeMillis()
         val siblings = dao.activeEntriesOfSubject(scope, subject)
 
         // 去重：同 subject、同 kind、内容高度重合 → 更新而不是新增
         val duplicate = siblings.firstOrNull {
-            it.kind == draft.kind.wire && similar(it.content, draft.content)
+            it.kind == draft.kind.wire && similar(it.content, content)
         }
         if (duplicate != null) {
             val merged = duplicate.copy(
@@ -135,9 +166,8 @@ internal class MemoryRepository(
             return MemoryWriteResult.Updated(merged.toModel())
         }
 
-        // 取代：只按调用方显式给的名单，代码不猜哪两条互相矛盾。
-        // subject 的粒度是 `user`，代码判断不了「住成都」和「用小米」矛不矛盾——
-        // 它们不矛盾，按 subject 比较却会被判成一组。语义交给模型，代码只当守卫。
+        // 取代的第一路：调用方显式给的名单。它仍然是最可靠的一条路——
+        // 模型知道「住成都」和「搬到渝北」是同一件事，代码只知道字面。
         val targets = mutableListOf<MemoryEntryEntity>()
         draft.supersedes.distinct().forEach { targetId ->
             val target = dao.entry(targetId)
@@ -156,13 +186,33 @@ internal class MemoryRepository(
             targets += target
         }
 
+        // 冲突：同一主体、同一谓词类、极性相反，判中了就取代旧条目。
+        // 判不准一律放过——误判会静默废掉一条真记忆且用户看不出来，漏判只是两条都留着。
+        val conflict = try {
+            val activeRows = dao.entriesByStatus(scope, MemoryEntry.STATUS_ACTIVE)
+            MemoryConflictDetector.detect(
+                new = content,
+                existing = activeRows.map { it.id to it.content },
+            )?.let { id -> activeRows.firstOrNull { it.id == id } }
+        } catch (error: Exception) {
+            return MemoryWriteResult.Rejected("写入中止：冲突判定失败（${error.reasonText()}）")
+        }
+        if (conflict != null &&
+            targets.none { it.id == conflict.id } &&
+            // 规矩类只能由用户取代：模型写的一条事实不能顺手废掉用户定的规矩。
+            (draft.source == MemorySource.USER ||
+                MemoryKind.fromWire(conflict.kind).memoryClass != MemoryClass.RULE)
+        ) {
+            targets += conflict
+        }
+
         val newId = UUID.randomUUID().toString()
         val entity = MemoryEntryEntity(
             id = newId,
             scope = scope,
             kind = draft.kind.wire,
             subject = subject,
-            content = draft.content,
+            content = content,
             payloadJson = draft.payloadJson,
             confidence = draft.confidence,
             importance = importance,
@@ -177,22 +227,54 @@ internal class MemoryRepository(
             createdAt = now,
             updatedAt = now,
         )
-        dao.upsert(entity)
-
-        targets.forEach { old ->
-            dao.upsert(
-                old.copy(
-                    status = MemoryEntry.STATUS_SUPERSEDED,
-                    validTo = now,
-                    supersededBy = newId,
-                    updatedAt = now,
-                    revision = old.revision + 1,
-                ),
-            )
-            audit(old.id, "superseded", draft.source, "replaced by $newId")
+        // 条目先落库再标旧条目：反过来的话，新条目写失败会留下一堆指向不存在 id 的
+        // 取代标记，那等于把旧记忆凭空删了。代价是这一步没有事务，第二条失败时
+        // 新条目已经在库里——本轮如实报错，调用方重试会走上面的去重合并。
+        try {
+            dao.upsert(entity)
+            targets.forEach { old ->
+                dao.upsert(
+                    old.copy(
+                        status = MemoryEntry.STATUS_SUPERSEDED,
+                        validTo = now,
+                        supersededBy = newId,
+                        updatedAt = now,
+                        revision = old.revision + 1,
+                    ),
+                )
+                val note = if (old.id == conflict?.id) {
+                    "replaced by $newId (conflict)"
+                } else {
+                    "replaced by $newId"
+                }
+                audit(old.id, "superseded", draft.source, note)
+            }
+            audit(newId, "created", draft.source, null)
+            // 同一主题的旧条目连一条语义边：它们是「同一件事的不同侧面」，
+            // 召回时不必再靠词面巧合撞上。
+            runCatching {
+                siblings.filter { it.id != newId && it.status == MemoryEntry.STATUS_ACTIVE }
+                    .forEach { sibling ->
+                        val (left, right) = if (newId < sibling.id) {
+                            newId to sibling.id
+                        } else {
+                            sibling.id to newId
+                        }
+                        dao.upsertEdge(
+                            MemoryEdgeEntity(
+                                a = left,
+                                b = right,
+                                w = SEMANTIC_EDGE_WEIGHT,
+                                kind = MemoryEdgeEntity.KIND_SEMANTIC,
+                                lastFired = now,
+                                fireCount = 1,
+                            ),
+                        )
+                    }
+            }
+        } catch (error: Exception) {
+            return MemoryWriteResult.Rejected("写入中止：落库失败（${error.reasonText()}）")
         }
-
-        audit(newId, "created", draft.source, null)
         return MemoryWriteResult.Added(entity.toModel())
     }
 
@@ -325,6 +407,71 @@ internal class MemoryRepository(
         dao.touch(ids.distinct(), System.currentTimeMillis())
     }
 
+    // ---- 联想边 ----
+
+    /** 与这批条目相连的边。空列表直接返回——`IN ()` 在 SQLite 里是语法错误。 */
+    suspend fun edgesTouching(ids: List<String>): List<MemoryEdge> {
+        val unique = ids.distinct()
+        if (unique.isEmpty()) return emptyList()
+        return dao.edgesTouching(unique).map { it.toModel() }
+    }
+
+    /**
+     * 记录一次共激活：本轮一起被想起来的条目之间长边。
+     *
+     * 用 [MemoryEdgeMath.pairsFor] 的规则筛对子——两端都得真的被激活，
+     * 只是「一起出现在候选池里」不算。已有边按赫布规则强化，没有的新建 0.1。
+     *
+     * 边是联想，不是知识：写失败只该少一条联想，不该影响这一轮的回答。
+     * 调用方负责兜住异常。
+     */
+    suspend fun recordCoactivation(activations: Map<String, Double>) {
+        val pairs = MemoryEdgeMath.pairsFor(activations)
+        if (pairs.isEmpty()) return
+        val ids = pairs.flatMapTo(LinkedHashSet()) { listOf(it.first, it.second) }.toList()
+        val existing = dao.edgesTouching(ids).associateBy { it.a to it.b }
+        val now = System.currentTimeMillis()
+        pairs.forEach { (a, b) ->
+            val product = (activations[a] ?: 0.0) * (activations[b] ?: 0.0)
+            val current = existing[a to b]
+            dao.upsertEdge(
+                MemoryEdgeEntity(
+                    a = a,
+                    b = b,
+                    w = MemoryEdgeMath.nextWeight(current?.w, product),
+                    // 已有的边不改来源：语义边被共激活强化过，仍然是语义边。
+                    kind = current?.kind ?: MemoryEdgeEntity.KIND_HEBBIAN,
+                    lastFired = now,
+                    fireCount = (current?.fireCount ?: 0L) + 1,
+                ),
+            )
+        }
+        capHebbianPerNode(ids)
+    }
+
+    /**
+     * 每节点赫布边上限：超过 [MemoryEdgeMath.MAX_HEBBIAN_PER_NODE] 的，
+     * 按 [MemoryEdgeMath.pruneScore] 升序剪掉最弱的，一个节点一条 DELETE。
+     *
+     * 只剪 hebbian：语义边来自同批写入、显式边来自用户，都不是「联想」，
+     * 没理由因为某轮一起想起的条目太多就被挤掉。
+     */
+    private suspend fun capHebbianPerNode(nodes: List<String>) {
+        nodes.forEach { node ->
+            val edges = dao.edgesOfNode(node, MemoryEdgeEntity.KIND_HEBBIAN)
+            val excess = edges.size - MemoryEdgeMath.MAX_HEBBIAN_PER_NODE
+            if (excess <= 0) return@forEach
+            val doomed = edges
+                .sortedWith(
+                    compareBy<MemoryEdgeRank> { MemoryEdgeMath.pruneScore(it.w, it.fireCount) }
+                        .thenBy { it.rowid },
+                )
+                .take(excess)
+                .map { it.rowid }
+            if (doomed.isNotEmpty()) dao.deleteEdges(doomed)
+        }
+    }
+
     // ---- 内部 ----
 
     private suspend fun hitsTaboo(draft: MemoryDraft): Boolean {
@@ -402,9 +549,40 @@ internal class MemoryRepository(
 
         private const val DUPLICATE_JACCARD = 0.6
         private const val INFERENCE_TTL_MS = 30L * 86_400_000L
+
+        /** 同一主题的旧条目与新条目连边时的初始权重。 */
+        private const val SEMANTIC_EDGE_WEIGHT = 0.7
         private val SUBJECT_PREFIXES = setOf("app", "place", "topic", "person")
     }
 }
+
+/**
+ * 一条联想边。无向，字段 `a`/`b` 只表示两端，`a < b` 由写入侧保证。
+ *
+ * 放这里而不是 `data/model`：目前只有召回在用，多一个文件不如多一段注释。
+ */
+internal data class MemoryEdge(
+    val a: String,
+    val b: String,
+    /** 0.0 – 1.0 */
+    val weight: Double,
+    val kind: String,
+    val lastFired: Long,
+    val fireCount: Long,
+)
+
+/** 异常的短说明：消息为空时退回类名，别把 "null" 写进给模型的拒绝理由。 */
+private fun Throwable.reasonText(): String =
+    message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
+
+private fun MemoryEdgeEntity.toModel() = MemoryEdge(
+    a = a,
+    b = b,
+    weight = w,
+    kind = kind,
+    lastFired = lastFired,
+    fireCount = fireCount,
+)
 
 private fun MemoryEntryEntity.toModel() = MemoryEntry(
     id = id,

@@ -78,6 +78,7 @@ import io.github.mangi.eta.ui.screens.providers.ModelProviderListScreen
 import io.github.mangi.eta.ui.screens.backup.DataBackupScreen
 import io.github.mangi.eta.ui.screens.browser.AgentBrowserActivity
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
+import io.github.mangi.eta.agent.voice.AssistantConversation
 import io.github.mangi.eta.ui.screens.characters.CharacterDetailScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterEditorScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterLibraryScreen
@@ -90,6 +91,7 @@ import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryEntriesScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
+import io.github.mangi.eta.ui.screens.persona.PersonaMonitorScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
@@ -266,8 +268,8 @@ fun AgentAppRoot(
     }
 
     LaunchedEffect(assistantConversationKey) {
-        val conversationKey = assistantConversationKey ?: return@LaunchedEffect
-        val opened = agentState.openAssistantConversation(conversationKey)
+        assistantConversationKey ?: return@LaunchedEffect
+        val opened = agentState.openAssistantConversation()
         if (opened) {
             conversationPaneOpen = false
             // 接管落到主聊天舞台：与主界面同一页面、同一侧边对话列表，不再开独立对话页。
@@ -304,7 +306,21 @@ fun AgentAppRoot(
 
     fun selectConversation(conversationId: String) {
         focusManager.clearFocus()
-        agentState.selectConversation(conversationId)
+        if (conversationId == AssistantConversation.ID) {
+            // 助理会话按固定 id 直接打开，不存在时不要伪造一条新对话。
+            uiScope.launch {
+                val opened = agentState.openAssistantConversation()
+                if (!opened) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.assistant_conversation_missing),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        } else {
+            agentState.selectConversation(conversationId)
+        }
         navigator.popToHome()
         conversationPaneOpen = false
     }
@@ -365,6 +381,7 @@ fun AgentAppRoot(
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
             },
+            onOpenPersonaMonitor = { pushRoute(AppRoute.PersonaMonitor) },
             onOpenTools = { pushRoute(AppRoute.Tools) },
             onOpenSkills = { pushRoute(AppRoute.Skills) },
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
@@ -533,6 +550,9 @@ fun AgentAppRoot(
                     }
                     entry<AppRoute.AssistantOverlaySettings>(swipeDismiss = activeSwipeDismiss) {
                         AssistantOverlaySettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.PersonaMonitor>(swipeDismiss = activeSwipeDismiss) {
+                        PersonaMonitorScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.Skills>(swipeDismiss = activeSwipeDismiss) {
                         LaunchedEffect(Unit) {

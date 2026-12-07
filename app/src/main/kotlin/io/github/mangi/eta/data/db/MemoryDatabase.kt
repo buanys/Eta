@@ -21,8 +21,8 @@ import kotlinx.coroutines.runBlocking
  * 代价是跨库事务不支持——记忆写入本来就是独立的，不受影响。
  */
 @Database(
-    entities = [MemoryEntryEntity::class, MemoryAuditEntity::class],
-    version = 2,
+    entities = [MemoryEntryEntity::class, MemoryAuditEntity::class, MemoryEdgeEntity::class],
+    version = 3,
     exportSchema = false,
 )
 internal abstract class MemoryDatabase : RoomDatabase() {
@@ -53,7 +53,7 @@ internal abstract class MemoryDatabase : RoomDatabase() {
         private fun build(context: Context): MemoryDatabase =
             Room.databaseBuilder(context, MemoryDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(
                     object : Callback() {
                         override fun onCreate(connection: SQLiteConnection) {
@@ -99,6 +99,34 @@ internal abstract class MemoryDatabase : RoomDatabase() {
             )
             connection.exec("DROP TRIGGER IF EXISTS entries_au")
             connection.exec(UPDATE_TRIGGER)
+        }
+
+        /**
+         * v2 → v3：新增联想边表。
+         *
+         * 只建表建索引，不碰 `memory_entries`——边是纯增量的，旧库升级后边表为空，
+         * 召回退化为「词法 + 激活 + 画像」，不会因为缺边而报错。
+         *
+         * 全部 `IF NOT EXISTS`：早期开发版可能已经手工建过这张表，
+         * 迁移再跑一遍要能平安通过。
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV3(connection)
+        }
+
+        /** 迁移正文，理由同 [migrateToV2]：要在纯 JVM 测试里直接调。 */
+        internal fun migrateToV3(connection: SQLiteConnection) {
+            connection.exec(
+                "CREATE TABLE IF NOT EXISTS `memory_edges` (`a` TEXT NOT NULL, `b` TEXT NOT NULL, " +
+                    "`w` REAL NOT NULL, `kind` TEXT NOT NULL, `last_fired` INTEGER NOT NULL, " +
+                    "`fire_count` INTEGER NOT NULL, PRIMARY KEY(`a`, `b`))",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_memory_edges_a` ON `memory_edges` (`a`)",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_memory_edges_b` ON `memory_edges` (`b`)",
+            )
         }
 
         private fun columnsOf(connection: SQLiteConnection, table: String): Set<String> {

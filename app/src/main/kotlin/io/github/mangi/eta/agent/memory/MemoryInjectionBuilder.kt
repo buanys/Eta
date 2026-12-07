@@ -1,8 +1,11 @@
 package io.github.mangi.eta.agent.memory
 
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.model.MemoryClass
 import io.github.mangi.eta.data.model.MemoryEntry
 import io.github.mangi.eta.data.model.MemoryKind
 import io.github.mangi.eta.data.model.MemorySource
+import io.github.mangi.eta.data.model.memoryClass
 import io.github.mangi.eta.data.repository.MemoryRepository
 
 /** 一条被注入进上下文的记忆，留着 run 结束后判定「有没有真的用到」。 */
@@ -27,6 +30,13 @@ internal data class MemoryInjection(
     val context: AgentMemoryContext,
     val items: List<MemoryInjectionItem>,
     val runtime: String = "",
+    /**
+     * 本轮入选条目的归一化融合分（0..1）。
+     *
+     * 不是给展示用的，是赫布边的输入：这一轮一起被想起来的两条，
+     * 之间该长一条边。归一化之后「两条都很重要」才等价于「乘积够大」。
+     */
+    val activations: Map<String, Double> = emptyMap(),
 ) {
     /** 库里有没有东西可注入。决定要不要回落到 Markdown 快照。 */
     val hasContent: Boolean
@@ -52,13 +62,40 @@ internal object MemoryInjectionBuilder {
     private const val RECENT_HIT_LIMIT = 20
     private const val FTS_LIMIT = 20
 
-    /** 「关于用户」的条数上限：身份要常驻，但不能把预算吃光。 */
-    private const val PROFILE_LIMIT = 12
+    /** 图臂：词法前 18 条作种子，2 跳，单节点扇出截到 200。 */
+    private const val GRAPH_SEEDS = 18
+    private const val GRAPH_HOPS = 2
+    private const val GRAPH_MAX_DEGREE = 200
+
+    /** 融合后的召回上限。到不了预算那一步再截，MMR 也算得动。 */
+    private const val RELEVANT_LIMIT = 40
+
+    /** MMR 去冗余：λ 越大越看分数，阈值以上的近似重复直接丢。 */
+    private const val MMR_LAMBDA = 0.7
+    private const val MMR_THRESHOLD = 0.85
+
+    /** 融合权重：词法/图 0.55 + 激活 0.30 + 留存 0.15。 */
+    private const val SOURCE_WEIGHT = 0.55
+    private const val ACT_WEIGHT = 0.30
+    private const val RETENTION_WEIGHT = 0.15
+
+    /** 画像条数：身份与稳定偏好恒定置顶 3 条，再多就会挤掉真正相关的召回。 */
+    private const val PROFILE_TOP = 3
 
     /** 跟随用户消息的补丁上限：它是每轮未缓存的字节，越短越省。 */
     private const val RUNTIME_BUDGET_CHARS = 2_000
     private const val DAY_MS = 86_400_000.0
 
+    /**
+     * 取数，凑齐四臂。
+     *
+     * - 词法：[MemoryRepository.search] 的顺序就是分数，第 0 条 1.0，最后一条 1/size。
+     * - 图：词法前 [GRAPH_SEEDS] 条作种子，沿边扩散 [GRAPH_HOPS] 跳。
+     * - 激活与画像：[assemble] 里算，前者靠 `importance × 留存率`，后者按 kind。
+     *
+     * `recentlyHit` 与 subject 匹配没有词法分，按 0 处理——它们是「顺带想起」，
+     * 不是「这次问到的」。历史上它们排在召回前面，现在只加分不抢位。
+     */
     suspend fun build(
         repository: MemoryRepository,
         contextWindow: Int?,
@@ -70,23 +107,64 @@ internal object MemoryInjectionBuilder {
         }
         val now = System.currentTimeMillis()
         val candidates = mutableListOf<MemoryEntry>()
+        var sourceScores: Map<String, Double> = emptyMap()
         if (!query.isNullOrBlank()) {
-            runCatching { repository.search(query, FTS_LIMIT) }
+            val lexical = runCatching { repository.search(query, FTS_LIMIT) }
                 .getOrNull().orEmpty()
                 .filterNot { it.kind == MemoryKind.TABOO }
-                .let { candidates += it }
+            candidates += lexical
+            val lexicalScores = orderedScores(lexical)
+            // 图臂挂了不影响召回：没有种子或没有边时它本来就是空的。
+            val spread = runCatching { graphSpread(repository, lexical, lexicalScores) }
+                .getOrNull().orEmpty()
+            if (spread.isNotEmpty()) {
+                val byId = active.associateBy { it.id }
+                spread.keys.mapNotNullTo(candidates) { byId[it] }
+            }
+            sourceScores = mergeScores(lexicalScores, spread)
         }
         runCatching {
             repository.recentlyHit(now - (RECENT_HIT_DAYS * 86_400_000L), RECENT_HIT_LIMIT)
         }.getOrNull().orEmpty().let { candidates += it }
-        return assemble(active, candidates, contextWindow, now, query)
+        val injection = assemble(active, candidates, contextWindow, now, query, sourceScores)
+        recordCoactivation(repository, injection, active)
+        return injection
+    }
+
+    /**
+     * 本轮一起入选的条目之间长赫布边。
+     *
+     * 规矩类不参与：它每轮都在系统提示里，等于每轮都被激活，连出来只会是
+     * 「所有规矩两两相连」的噪声，不说明任何联想关系。
+     *
+     * 边写失败不能把注入带下水——少一条联想远好过这一轮没有记忆。
+     */
+    private suspend fun recordCoactivation(
+        repository: MemoryRepository,
+        injection: MemoryInjection,
+        active: List<MemoryEntry>,
+    ) {
+        if (injection.activations.size < 2) return
+        val kindOf = active.associate { it.id to it.kind }
+        val activations = injection.activations
+            .filterKeys { kindOf[it]?.memoryClass != MemoryClass.RULE }
+        runCatching { repository.recordCoactivation(activations) }
+            .onFailure(::logEdgeFailure)
+    }
+
+    /** 日志本身也不能抛：纯 JVM 单测里 `android.util.Log` 是未实现的桩。 */
+    private fun logEdgeFailure(error: Throwable) {
+        runCatching { AndroidAgentLogger.warn("记忆共激活写边失败：${error.message}") }
     }
 
     /**
      * 纯函数：条目 + 本次检索命中的候选 → 注入结果。
      *
-     * `candidates` 是 B / C 两路的结果（全文检索、最近使用），A 路（subject
-     * 命中）在这里自己算。三条路按 id 去重。
+     * `candidates` 是词法臂与「最近使用」的结果，A 路（subject 命中）在这里自己算，
+     * 各臂按 id 去重。
+     *
+     * [sourceScores] 是「来源臂分」：词法顺序分与图扩散分取大者。传 null 表示
+     * 调用方没算（只有直接调本函数的测试会这样），此时按候选顺序给分。
      */
     internal fun assemble(
         active: List<MemoryEntry>,
@@ -94,6 +172,7 @@ internal object MemoryInjectionBuilder {
         contextWindow: Int?,
         now: Long,
         query: String? = null,
+        sourceScores: Map<String, Double>? = null,
     ): MemoryInjection {
         if (active.isEmpty()) {
             return MemoryInjection(AgentMemoryContextBuilder.empty(contextWindow), emptyList())
@@ -118,18 +197,36 @@ internal object MemoryInjectionBuilder {
 
         // 规矩段进系统提示，必须逐字节稳定：排序只依赖条目自身，
         // 不能用会随时间变化的分数，否则每轮排序变化都会废掉前缀缓存。
+        // 四臂改造不碰这里——规矩的排序逻辑一行没动。
         val rules = all
             .filter { it.kind == MemoryKind.AUTHORIZATION || it.kind == MemoryKind.CONSTRAINT }
             .sortedWith(compareBy({ kindRank(it.kind) }, { it.createdAt }, { it.id }))
         val profile = all.filter { isAboutUser(it) }
             .sortedByDescending { score(it, now) }
-            .take(PROFILE_LIMIT)
+            .take(PROFILE_TOP)
         val background = profile.mapTo(mutableSetOf()) { it.id }
         val visible = all.mapTo(HashSet()) { it.id }
-        val relevant = recalled.values
+
+        // 融合只在「被召回到的条目」之间比：画像和规矩另有自己的位置，
+        // 让它们参与排序会把召回结果整体压下去。
+        val scores = sourceScores ?: orderedScores(candidates)
+        val pool = recalled.values
             .filter { it.id in visible }
             .filter { it.id !in background }
-            .sortedByDescending { score(it, now) }
+        val maxSource = pool.maxOfOrNull { scores[it.id] ?: 0.0 } ?: 0.0
+        val maxActivation = pool.maxOfOrNull { activation(it, now) } ?: 0.0
+        val fused = pool.associate { it.id to fuse(it, scores[it.id] ?: 0.0, now, maxSource, maxActivation) }
+        val poolById = pool.associateBy { it.id }
+        // MMR 去冗余只作用于召回段：同一件事的两种说法留一条就够了，
+        // 画像条目本来就该常驻，不能被相似度挤掉。
+        val relevant = MemoryEdgeMath.mmrSelect(
+            candidates = pool
+                .sortedWith(compareByDescending<MemoryEntry> { fused[it.id] ?: 0.0 }.thenBy { it.id })
+                .map { Scored(it.id, it.content, fused[it.id] ?: 0.0) },
+            limit = RELEVANT_LIMIT,
+            lambda = MMR_LAMBDA,
+            threshold = MMR_THRESHOLD,
+        ).mapNotNull { poolById[it.id] }
 
         val included = mutableListOf<MemoryInjectionItem>()
         var rulesTruncated = false
@@ -138,6 +235,8 @@ internal object MemoryInjectionBuilder {
 
         val runtimeBody = StringBuilder()
         var runtimeTruncated = false
+        // 画像段固定在最前：这 3 条是「关于用户」的常驻背景，先占位再填召回，
+        // 预算不够时被截掉的是召回结果而不是身份。
         appendGroup(runtimeBody, profile, RUNTIME_BUDGET_CHARS, included) { runtimeTruncated = true }
         appendGroup(runtimeBody, relevant, RUNTIME_BUDGET_CHARS, included) { runtimeTruncated = true }
 
@@ -165,7 +264,34 @@ internal object MemoryInjectionBuilder {
                     append("</memory_context>")
                 }
             },
+            activations = activationsOf(included, all, scores, now, maxSource, maxActivation),
         )
+    }
+
+    /**
+     * 入选条目的归一化融合分，按本轮最高分归一到 0..1。
+     *
+     * 规矩与画像也在这个表里：它们同样是本轮被激活的记忆。
+     * 该不该连边由调用方按 [MemoryClass] 判断，不在这里提前砍。
+     */
+    private fun activationsOf(
+        included: List<MemoryInjectionItem>,
+        all: List<MemoryEntry>,
+        scores: Map<String, Double>,
+        now: Long,
+        maxSource: Double,
+        maxActivation: Double,
+    ): Map<String, Double> {
+        if (included.isEmpty()) return emptyMap()
+        val byId = all.associateBy { it.id }
+        val fused = included.mapNotNull { item ->
+            byId[item.id]?.let {
+                item.id to fuse(it, scores[item.id] ?: 0.0, now, maxSource, maxActivation)
+            }
+        }
+        val peak = fused.maxOfOrNull { it.second } ?: 0.0
+        if (peak <= 0.0) return fused.associate { (id, _) -> id to 0.0 }
+        return fused.associate { (id, value) -> id to (value / peak).coerceIn(0.0, 1.0) }
     }
 
     /**
@@ -215,6 +341,102 @@ internal object MemoryInjectionBuilder {
             0.20 * entry.importance +
             0.10 * strength +
             0.10 * recency
+    }
+
+    /**
+     * 图臂：以词法前 [GRAPH_SEEDS] 条为种子，沿边扩散 [GRAPH_HOPS] 跳。
+     *
+     * 分数 `父分 × 边权 × γ^hop`，同一节点被多条路径走过只留最高的那条。
+     * 单节点扇出超过 [GRAPH_MAX_DEGREE] 只走权重最高的那些——枢纽节点
+     * （比如「用户」）连着半个库，不截断的话一次扩散就是全量扫描。
+     */
+    private suspend fun graphSpread(
+        repository: MemoryRepository,
+        lexical: List<MemoryEntry>,
+        lexicalScores: Map<String, Double>,
+    ): Map<String, Double> {
+        var frontier: Map<String, Double> = lexical.take(GRAPH_SEEDS)
+            .mapNotNull { entry -> lexicalScores[entry.id]?.let { entry.id to it } }
+            .toMap()
+        if (frontier.isEmpty()) return emptyMap()
+        val spread = mutableMapOf<String, Double>()
+        for (hop in 1..GRAPH_HOPS) {
+            val edges = runCatching { repository.edgesTouching(frontier.keys.toList()) }
+                .getOrNull().orEmpty()
+            if (edges.isEmpty()) break
+            // 边是无向单行，两个方向都要能走
+            val adjacency = mutableMapOf<String, MutableList<Pair<String, Double>>>()
+            edges.forEach { edge ->
+                adjacency.getOrPut(edge.a) { mutableListOf() } += edge.b to edge.weight
+                adjacency.getOrPut(edge.b) { mutableListOf() } += edge.a to edge.weight
+            }
+            val next = mutableMapOf<String, Double>()
+            frontier.forEach { (id, parentScore) ->
+                adjacency[id].orEmpty()
+                    .sortedByDescending { it.second }
+                    .take(GRAPH_MAX_DEGREE)
+                    .forEach { (other, weight) ->
+                        val score = MemoryEdgeMath.spreadScore(parentScore, weight, hop)
+                        if (score > (next[other] ?: 0.0)) next[other] = score
+                    }
+            }
+            if (next.isEmpty()) break
+            next.forEach { (id, score) ->
+                if (score > (spread[id] ?: 0.0)) spread[id] = score
+            }
+            frontier = next
+        }
+        return spread
+    }
+
+    /** 顺序即分数：第 0 条 1.0，最后一条 1/size。同一条目重复出现只留第一次。 */
+    private fun orderedScores(entries: List<MemoryEntry>): Map<String, Double> {
+        if (entries.isEmpty()) return emptyMap()
+        val scores = LinkedHashMap<String, Double>(entries.size)
+        entries.forEachIndexed { index, entry ->
+            scores.putIfAbsent(entry.id, 1.0 - index.toDouble() / entries.size)
+        }
+        return scores
+    }
+
+    /** 两臂都指向同一节点时取高分：一条被词法命中的条目不该因为图分低而掉下去。 */
+    private fun mergeScores(
+        lexical: Map<String, Double>,
+        spread: Map<String, Double>,
+    ): Map<String, Double> {
+        if (spread.isEmpty()) return lexical
+        val merged = lexical.toMutableMap()
+        spread.forEach { (id, score) -> merged[id] = maxOf(merged[id] ?: 0.0, score) }
+        return merged
+    }
+
+    /** 激活量：重要性 × 留存率。两者都是 0..1，乘起来天然可比。 */
+    private fun activation(entry: MemoryEntry, now: Long): Double =
+        entry.importance * retention(entry, now)
+
+    /** 留存率 R，归一 0..1。规矩不衰减，恒为 1。 */
+    private fun retention(entry: MemoryEntry, now: Long): Double =
+        MemoryStrength.current(entry, now).coerceIn(0.0, 1.0)
+
+    /**
+     * 融合：`0.55 × 来源分 + 0.30 × 激活 + 0.15 × 留存`。
+     *
+     * 来源分与激活量各自按本轮最大值归一——不然两个作用域之间没法比：
+     * 一边全是 0.9 重要性的条目，另一边全是 0.4，绝对值会差一倍。
+     * 留存率本身就在 0..1，直接用。
+     */
+    private fun fuse(
+        entry: MemoryEntry,
+        sourceScore: Double,
+        now: Long,
+        maxSource: Double,
+        maxActivation: Double,
+    ): Double {
+        val keep = retention(entry, now)
+        val source = if (maxSource > 0.0) (sourceScore / maxSource).coerceIn(0.0, 1.0) else 0.0
+        val act = activation(entry, now)
+        val actNorm = if (maxActivation > 0.0) (act / maxActivation).coerceIn(0.0, 1.0) else 0.0
+        return SOURCE_WEIGHT * source + ACT_WEIGHT * actNorm + RETENTION_WEIGHT * keep
     }
 
     private fun sourceWeight(source: MemorySource): Double = when (source) {

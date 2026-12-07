@@ -105,7 +105,8 @@ class AgentContextCompactionTest {
         assertEquals(listOf("完成最新请求"), result.transcript.map { it.content })
         val snapshot = checkNotNull(result.contextSnapshot)
         assertTrue(snapshot.messages.any { it.contextSummary })
-        assertEquals("最新请求必须保留", snapshot.messages.last().content)
+        // 保留尾部后，最新请求不再保证是最后一条（它后面可能还有同轮回复），但必须逐字保留。
+        assertTrue(snapshot.messages.any { it.role == "user" && it.content == "最新请求必须保留" })
         assertEquals(9, snapshot.consumedUserTurns)
         assertTrue(events.filterIsInstance<AgentEvent.ContextCompaction>().any { it.phase == "completed" })
         assertTrue(snapshots.all { AgentContextSnapshot.decode(it.encode()) == it })
@@ -273,7 +274,8 @@ class AgentContextCompactionTest {
 
         assertFalse(compacted.toString().contains("STALE_SIGNATURE"))
         assertTrue(compacted.toString().contains("新的问题"))
-        assertFalse(compacted.toString().contains("toolu_old"))
+        // 尾部保留最近两轮：已完成的工具交换会原样留下，只有签名与 content blocks 被剥离。
+        assertFalse(compacted.toString().contains("_eta_anthropic_content_blocks"))
     }
 
     @Test

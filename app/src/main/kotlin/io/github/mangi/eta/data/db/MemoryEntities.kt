@@ -77,6 +77,49 @@ internal data class MemoryAuditEntity(
     val note: String? = null,
 )
 
+/**
+ * 两条记忆之间的联想边。
+ *
+ * 无向，单行：写入前强制 `a < b`，主键 `(a, b)` 才能去重——两个方向各存一行
+ * 会让同一对记忆长出两条独立的边，权重各走各的。
+ *
+ * 三种来源：`semantic` 同批写入的关联、`hebbian` 共激活强化、`explicit` 显式连边。
+ */
+@Entity(
+    tableName = "memory_edges",
+    primaryKeys = ["a", "b"],
+    indices = [Index(value = ["a"]), Index(value = ["b"])],
+)
+internal data class MemoryEdgeEntity(
+    val a: String,
+    val b: String,
+    /** 0.0 – 1.0，赫布强化封顶 1 */
+    val w: Double,
+    /** semantic | hebbian | explicit */
+    val kind: String,
+    /** 最近一次触发时间，剪枝按它算「多久没走过」 */
+    @ColumnInfo(name = "last_fired") val lastFired: Long,
+    @ColumnInfo(name = "fire_count") val fireCount: Long = 0,
+) {
+    companion object {
+        const val KIND_SEMANTIC = "semantic"
+        const val KIND_HEBBIAN = "hebbian"
+        const val KIND_EXPLICIT = "explicit"
+    }
+}
+
+/**
+ * 剪枝一条边需要的三列：行内定位、权重、触发次数。
+ *
+ * 单节点赫布边上限要按 `w × log2(1 + fire_count)` 排序，而复合主键 `(a, b)`
+ * 没法在一条 DELETE 里按对删除——所以定位改用 rowid。
+ */
+internal data class MemoryEdgeRank(
+    @ColumnInfo(name = "rowid") val rowid: Long,
+    val w: Double,
+    @ColumnInfo(name = "fire_count") val fireCount: Long,
+)
+
 /** 按状态的条目计数。不是实体，只是查询结果的投影。 */
 internal data class StatusCount(
     @ColumnInfo(name = "status") val status: String,

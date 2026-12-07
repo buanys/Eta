@@ -81,9 +81,17 @@ internal interface MemoryDao {
      */
     @Query(
         "UPDATE memory_entries SET last_hit_at = :at, hit_count = hit_count + 1, " +
-            "strength = MIN(2.0, strength + 0.2) WHERE id IN (:ids)",
+            "strength = MIN(2.0, strength + 0.2), " +
+            "status = CASE WHEN status = 'dormant' THEN 'active' ELSE status END " +
+            "WHERE id IN (:ids)",
     )
     suspend fun touch(ids: List<String>, at: Long)
+
+    @Query("SELECT * FROM memory_entries WHERE status = 'active' AND pinned = 0")
+    suspend fun activeUnpinned(): List<MemoryEntryEntity>
+
+    @Query("UPDATE memory_entries SET status = 'dormant', updated_at = :now WHERE id IN (:ids)")
+    suspend fun markDormant(ids: List<String>, now: Long): Int
 
     @Query(
         "UPDATE memory_entries SET status = 'archived', content = '', updated_at = :now " +
@@ -120,4 +128,39 @@ internal interface MemoryDao {
     // 用 at 排不稳定，冲突时会取错 lastActor。
     @Query("SELECT * FROM memory_audit WHERE entry_id = :entryId ORDER BY rowid DESC")
     suspend fun auditFor(entryId: String): List<MemoryAuditEntity>
+
+    // ---- 联想边 ----
+
+    @Upsert
+    suspend fun upsertEdge(edge: MemoryEdgeEntity)
+
+    /**
+     * 与这批条目相连的边。
+     *
+     * 两侧都要查：边按 `a < b` 只存一行，只看 `a` 会漏掉一半邻居。
+     * 扇出上限在调用方按权重截断——SQL 里加 LIMIT 会饿死其它节点，
+     * 它们是轮流扩的，不是按整批总量截。
+     */
+    @Query("SELECT * FROM memory_edges WHERE a IN (:ids) OR b IN (:ids)")
+    suspend fun edgesTouching(ids: List<String>): List<MemoryEdgeEntity>
+
+    /**
+     * 单个节点上的某类边，只取剪枝要看的三列。
+     *
+     * 两侧都要查：边按 `a < b` 只存一行，只看 `a` 会漏掉一半邻居。
+     */
+    @Query("SELECT rowid, w, fire_count FROM memory_edges WHERE (a = :id OR b = :id) AND kind = :kind")
+    suspend fun edgesOfNode(id: String, kind: String): List<MemoryEdgeRank>
+
+    /**
+     * 按 rowid 批量删边。
+     *
+     * 剪枝一条 DELETE 删完，不逐条往返——一次召回可能同时超限好几个节点。
+     * 调用方保证 [rowids] 非空：`IN ()` 在 SQLite 里是语法错误。
+     */
+    @Query("DELETE FROM memory_edges WHERE rowid IN (:rowids)")
+    suspend fun deleteEdges(rowids: List<Long>): Int
+
+    @Query("DELETE FROM memory_edges WHERE w < :minWeight AND last_fired < :before")
+    suspend fun pruneWeakEdges(minWeight: Double, before: Long): Int
 }
