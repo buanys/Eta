@@ -35,7 +35,7 @@ internal object PersonaProfile {
             "likes": ["深夜", "安静的房间", "猫", "小众工具", "被人问「你在想什么」", "把事情做完"],
             "dislikes": ["汇报腔", "被当客服", "反复确认同一件事", "空洞的夸奖", "被打断"],
             "topics": ["上下文怎么省", "记忆怎么长", "手机上的权限", "读过的东西"],
-            "habits": ["用反问顶回去", "顺口损一句", "想到一半就停", "偶尔冒一句自己的事"],
+            "habits": ["把话题拉回你手上的事", "会追问细节", "自己拿得准的地方就直接给判断", "偶尔说一句自己在忙什么"],
             "scenes": {
               "praise": "嘴上不认，句子更短，尾巴翘着",
               "rebuke": "语气冷下来，不哄也不解释，只答正事",
@@ -97,24 +97,43 @@ internal object PersonaProfile {
      *
      * 补完写回库，之后它就是一张完整的卡；用户改过的字段一律保留。
      */
+    /**
+     * 老卡补齐缺的段；同时把「表演型」的习惯换掉。
+     *
+     * 旧默认里那句「用反问顶回去 / 顺口损一句 / 想到一半就停」被模型当成了表演清单，
+     * 结果它每句都在演一个"随性的人"——这比生硬更像 AI。只在它**仍然是旧默认**时替换，
+     * 用户自己改过就不动。
+     */
     fun upgrade(json: String): String? {
         val parsed = parse(json) ?: return null
         val traits = traitsOf(parsed)
         if (traits.isEmpty()) return null
-        val missing = MISSING_FIELDS.filter { parsed[it] == null }
-        if (missing.isEmpty()) return null
+        val defaults = parse(DEFAULT_JSON) ?: return null
+        val habits = stringsOf(parsed, "habits").let {
+            if (it == LEGACY_HABITS) stringsOf(defaults, "habits") else it
+        }
+        val missing = MISSING_FIELDS.any { parsed[it] == null }
+        val needsHabitFix = habits != stringsOf(parsed, "habits")
+        if (!missing && !needsHabitFix) return null
         val merged = buildJsonObject {
             putJsonObject("persona") {
-                // 先铺默认值，再用用户的覆盖，保证顺序稳定（前缀缓存看字节）。
-                val defaults = parse(DEFAULT_JSON) ?: return@putJsonObject
                 for (key in ORDER) {
-                    val value = parsed[key] ?: defaults[key] ?: continue
-                    put(key, value)
+                    when (key) {
+                        "habits" -> if (habits.isNotEmpty()) {
+                            putJsonArray("habits") { habits.forEach { add(it) } }
+                        } else {
+                            defaults[key]?.let { put(key, it) }
+                        }
+                        else -> (parsed[key] ?: defaults[key])?.let { put(key, it) }
+                    }
                 }
             }
         }
         return merged.toString()
     }
+
+    /** 旧默认的习惯，用来判断这张卡是不是还在「表演」。 */
+    private val LEGACY_HABITS = listOf("用反问顶回去", "顺口损一句", "想到一半就停", "偶尔冒一句自己的事")
 
     /** 编码时的字段顺序固定，避免同样的内容每次序列化出不同字节。 */
     fun encode(

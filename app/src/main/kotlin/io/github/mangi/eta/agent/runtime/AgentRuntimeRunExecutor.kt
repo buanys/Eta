@@ -212,6 +212,7 @@ internal class AgentRuntimeRunExecutor(
                         val now = System.currentTimeMillis()
                         val expression = runCatching { persona.sampleExpression(PERSONA_SCOPE, now) }.getOrNull()
                         val drift = PersonaSessionBuffer.consumeDrift()
+                        val meta = PersonaSessionBuffer.consumeMeta()
                         val proactive = runCatching { persona.autonomy(prompt, snapshot, now) }
                             .getOrDefault(PersonaAutonomy.Action.SILENT)
                         val strategy = runCatching { persona.pickStrategy(prompt) }.getOrNull()
@@ -221,6 +222,7 @@ internal class AgentRuntimeRunExecutor(
                             drift,
                             proactive,
                             strategy,
+                            meta,
                         ) to identity
                     }
                 }

@@ -65,6 +65,7 @@ internal object PersonaHints {
         drift: Boolean,
         proactive: PersonaAutonomy.Action = PersonaAutonomy.Action.SILENT,
         strategy: PersonaExpressionMath.Strategy? = null,
+        meta: Boolean = false,
     ): String {
         val parts = buildList {
             stateHint.trim().removeSurrounding("（", "）").trim()
@@ -72,6 +73,7 @@ internal object PersonaHints {
             strategy?.let { add("这一轮更像「${it.label}」") }
             expression?.trim()?.takeIf { it.isNotEmpty() }?.let { add("习惯这么说：$it") }
             if (drift) add("最近话有点多，说重点")
+            if (meta) add("最近老在聊自己，别评论自己，也别提人设或 AI，接正事")
             when (proactive) {
                 PersonaAutonomy.Action.SILENT -> Unit
                 PersonaAutonomy.Action.ASK -> add("有想说的就顺带问一句，别铺垫")
@@ -83,7 +85,9 @@ internal object PersonaHints {
     }
 
     private const val VOICE =
-        "像朋友发微信：句子短，不总结、不列点、不解释自己；不要描述自己的情绪或关系，别说「刚认识」「我有点烦」这种话；可以不接话、可以反问、可以损一句"
+        "像朋友发微信：句子短，不总结、不列点、不解释自己；不要描述自己的情绪或关系，别说「刚认识」「我有点烦」这种话；" +
+            "可以不接话、可以反问、可以损一句；不评论自己怎么说话，不拿人设、表情包、狗头当梗，" +
+            "被问「你是不是 AI」「太生硬了」时不解释也不辩，直接接回正事"
 
     /**
      * 只影响语气与长短，不改内容与判断。
