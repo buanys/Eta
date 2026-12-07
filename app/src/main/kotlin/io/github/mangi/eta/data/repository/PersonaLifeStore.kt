@@ -62,7 +62,20 @@ internal class PersonaLifeStore(
     private suspend fun load(): PersonaLife {
         val row = dao.life()
         if (row != null) {
-            PersonaLifeCodec.decode(row.json)?.let { return it }
+            PersonaLifeCodec.decode(row.json)?.let { life ->
+                // 老库没有这一项：第一次读到就补上，往后「相处了几天」才不会一直是一天。
+                if (life.firstSeenAt == 0L) {
+                    val stamped = life.copy(firstSeenAt = clock())
+                    dao.upsertLife(
+                        PersonaLifeEntity(
+                            json = PersonaLifeCodec.encode(stamped),
+                            updatedAt = clock(),
+                        ),
+                    )
+                    return stamped
+                }
+                return life
+            }
         }
         val seeded = seed()
         dao.upsertLife(
@@ -96,6 +109,7 @@ internal class PersonaLifeStore(
                 intimacy = intimacy,
             ),
             lastUserAt = at,
+            firstSeenAt = at,
         )
     }
 }

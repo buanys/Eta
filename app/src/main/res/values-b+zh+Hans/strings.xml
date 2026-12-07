@@ -1455,6 +1455,7 @@
   <string name="persona_life_things">它的事</string>
   <string name="persona_life_bond">你们</string>
   <string name="persona_life_memories">记忆</string>
+  <string name="persona_life_days">相处 %1$d 天</string>
   <string name="persona_life_today_empty">还没有今天。</string>
   <string name="persona_life_events">今天发生的事</string>
   <string name="persona_life_threads">进行中的事</string>

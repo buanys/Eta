@@ -1494,6 +1494,7 @@
   <string name="persona_life_things">Its things</string>
   <string name="persona_life_bond">You two</string>
   <string name="persona_life_memories">Memory</string>
+  <string name="persona_life_days">Day %1$d together</string>
   <string name="persona_life_today_empty">No today yet.</string>
   <string name="persona_life_events">What happened today</string>
   <string name="persona_life_threads">Still open</string>

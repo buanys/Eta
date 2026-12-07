@@ -1,12 +1,19 @@
 package io.github.mangi.eta.ui.screens.persona
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,6 +24,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -106,12 +120,12 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
     fun repository() = PersonaRepository(PersonaDatabase.get(context).personaDao())
 
     ScaffoldPage(title = stringResource(R.string.persona_life_title), onBack = onBack) {
+        item { PersonaHero(life, notes.firstOrNull()) }
         item { LifeTabs(tab) { tab = it } }
 
         when (tab) {
             0 -> {
                 item { TodayCard(day) }
-                item { SceneLine(life, notes.firstOrNull()) }
                 item { SmallTitle(stringResource(R.string.persona_life_events)) }
                 val todayEvents = events.asReversed()
                     .filter { it.reason.isNotBlank() || it.kind in labelledKinds }
@@ -135,7 +149,20 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
                 if (notes.isEmpty()) {
                     item { EmptyCard(stringResource(R.string.persona_life_notes_empty)) }
                 } else {
-                    items(notes, key = { it.id }) { note -> NoteRow(note) }
+                    val rows = notes.chunked(2)
+                    rows.forEach { pair ->
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                pair.forEach { note ->
+                                    NoteCard(note, Modifier.weight(1f))
+                                }
+                                if (pair.size == 1) Box(Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
             2 -> {
@@ -245,7 +272,10 @@ private fun LifeTabs(selected: Int, onSelect: (Int) -> Unit) {
 @Composable
 private fun TodayCard(day: PersonaDayEntity?) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (day == null) {
                 Text(
                     text = stringResource(R.string.persona_life_today_empty),
@@ -254,13 +284,34 @@ private fun TodayCard(day: PersonaDayEntity?) {
                 )
                 return@Column
             }
-            Text(text = day.title, style = MiuixTheme.textStyles.title3)
-            Text(text = day.summary, style = MiuixTheme.textStyles.body2)
-            if (day.feeling.isNotBlank()) {
+            Text(
+                text = day.title,
+                style = MiuixTheme.textStyles.title2,
+            )
+            Text(
+                text = "“",
+                style = MiuixTheme.textStyles.title1,
+                color = MiuixTheme.colorScheme.primary.copy(alpha = 0.4f),
+            )
+            Text(
+                text = day.summary,
+                style = MiuixTheme.textStyles.body1,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
                 Text(
                     text = day.feeling,
-                    style = MiuixTheme.textStyles.footnote1,
+                    style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.primary,
+                )
+                Text(
+                    text = day.day,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
         }
@@ -269,7 +320,7 @@ private fun TodayCard(day: PersonaDayEntity?) {
 
 /** 这一刻在干嘛：一句话，不用彩色点。 */
 @Composable
-private fun SceneLine(life: PersonaLife, latestNote: PersonaNoteEntity?) {
+private fun sceneText(life: PersonaLife, latestNote: PersonaNoteEntity?): String {
     val now = System.currentTimeMillis()
     val clock = Calendar.getInstance().apply { timeInMillis = now }
     val minute = clock.get(Calendar.HOUR_OF_DAY) * 60 + clock.get(Calendar.MINUTE)
@@ -281,18 +332,59 @@ private fun SceneLine(life: PersonaLife, latestNote: PersonaNoteEntity?) {
     val reading = latestNote != null && latestNote.ok == 1 &&
         now - latestNote.createdAt < 90L * 60 * 1000
     val missing = life.lastUserAt > 0 && now - life.lastUserAt > 36L * 60 * 60 * 1000
-    val text = when {
+    return when {
         asleep -> stringResource(R.string.persona_scene_sleeping)
         reading -> stringResource(R.string.persona_scene_reading, latestNote!!.title)
         missing -> stringResource(R.string.persona_scene_missing)
         else -> stringResource(R.string.persona_scene_idle)
     }
-    Text(
-        text = text,
-        style = MiuixTheme.textStyles.body2,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-    )
+}
+
+/**
+ * 「她」在顶部：情绪词、此刻在干嘛、相处了几天，右边一个头像位。
+ *
+ * 背景是一条会随心情偏暖或偏冷的渐变——这是整页唯一用颜色表达状态的地方，
+ * 因为它表达的是"氛围"，不是参数。
+ */
+@Composable
+private fun PersonaHero(life: PersonaLife, latestNote: PersonaNoteEntity?) {
+    val now = System.currentTimeMillis()
+    val mood = PersonaLifeMath.moodNow(life.mood, PersonaLifeMath.DEFAULT_N, now)
+    val warm = mood.valence >= 0
+    val tint = if (warm) Color(0x33FFB48A) else Color(0x334C7CFF)
+    val days = if (life.firstSeenAt > 0) {
+        ((now - life.firstSeenAt) / 86_400_000L).coerceAtLeast(0L) + 1
+    } else {
+        1L
+    }
+    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(tint, Color.Transparent))),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(text = mood.label, style = MiuixTheme.textStyles.title2)
+                    Text(
+                        text = sceneText(life, latestNote),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Text(
+                        text = stringResource(R.string.persona_life_days, days.toInt()),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                PersonaAvatar(MiuixTheme.colorScheme.primary)
+            }
+        }
+    }
 }
 
 @Composable
@@ -302,33 +394,147 @@ private fun BondCard(life: PersonaLife) {
     val stages = PersonaLifeMath.stageNames(lover = false)
     val stage = stages[life.bond.stage.coerceIn(0, stages.lastIndex)]
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = stage, style = MiuixTheme.textStyles.title3)
-            val hurt = bond.hurt
-            if (hurt != null) {
-                Text(
-                    text = stringResource(R.string.persona_life_grudge, hurt.reason),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.error,
-                )
-            }
-            val changes = PersonaLifeMath.recentChanges(life.bond, now)
-            if (changes.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.persona_life_bond_empty),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            } else {
-                changes.forEach { change ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BondRing(closeness = bond.closeness, grudge = bond.grudge)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(text = stage, style = MiuixTheme.textStyles.title3)
+                val hurt = bond.hurt
+                if (hurt != null) {
                     Text(
-                        text = "${dayLabel(change.at)} · ${change.reason}" +
-                            if (change.forgiven) "（已道歉）" else "",
+                        text = stringResource(R.string.persona_life_grudge, hurt.reason),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.error,
+                    )
+                }
+                val changes = PersonaLifeMath.recentChanges(life.bond, now)
+                if (changes.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.persona_life_bond_empty),
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
+                } else {
+                    changes.take(3).forEach { change ->
+                        Text(
+                            text = "${dayLabel(change.at)} · ${change.reason}" +
+                                if (change.forgiven) "（已道歉）" else "",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 极简的一条鱼：椭圆身子、三角尾巴、一个圆点眼睛，慢慢上下浮。
+ *
+ * 没有美术资源也能给一个"她在那儿"的锚点——比一个「鱼」字强，
+ * 又不用引入插画体系。
+ */
+@Composable
+private fun PersonaAvatar(accent: Color) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "fish")
+    val float by transition.animateFloat(
+        initialValue = -2.5f,
+        targetValue = 2.5f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 2600,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "float",
+    )
+    Box(
+        modifier = Modifier
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(accent.copy(alpha = 0.08f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(44.dp)
+                .offset(y = float.dp),
+        ) {
+            val w = size.width
+            val h = size.height
+            val bodyLeft = w * 0.12f
+            val bodyTop = h * 0.3f
+            val bodyW = w * 0.6f
+            val bodyH = h * 0.4f
+            drawOval(
+                color = accent.copy(alpha = 0.85f),
+                topLeft = Offset(bodyLeft, bodyTop),
+                size = Size(bodyW, bodyH),
+            )
+            val tail = androidx.compose.ui.graphics.Path().apply {
+                moveTo(bodyLeft + bodyW * 0.96f, bodyTop + bodyH * 0.5f)
+                lineTo(w * 0.94f, bodyTop - bodyH * 0.12f)
+                lineTo(w * 0.94f, bodyTop + bodyH * 1.12f)
+                close()
+            }
+            drawPath(tail, accent.copy(alpha = 0.6f))
+            drawCircle(
+                color = Color.White.copy(alpha = 0.9f),
+                radius = bodyH * 0.12f,
+                center = Offset(bodyLeft + bodyW * 0.26f, bodyTop + bodyH * 0.38f),
+            )
+            drawCircle(
+                color = accent,
+                radius = bodyH * 0.06f,
+                center = Offset(bodyLeft + bodyW * 0.27f, bodyTop + bodyH * 0.38f),
+            )
+        }
+    }
+}
+
+/** 一圈弧：暖色是亲近，暗色是心结。没有数字，只有形状。 */
+@Composable
+private fun BondRing(closeness: Double, grudge: Double) {
+    val track = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.18f)
+    val warm = MiuixTheme.colorScheme.primary
+    val cold = MiuixTheme.colorScheme.error
+    Canvas(modifier = Modifier.size(76.dp)) {
+        val stroke = size.minDimension * 0.12f
+        val inset = stroke / 2
+        val arcSize = Size(size.width - stroke, size.height - stroke)
+        drawArc(
+            color = track,
+            startAngle = 135f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        drawArc(
+            color = warm,
+            startAngle = 135f,
+            sweepAngle = 270f * closeness.coerceIn(0.0, 1.0).toFloat(),
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        if (grudge > 0.02) {
+            drawArc(
+                color = cold.copy(alpha = 0.75f),
+                startAngle = 135f,
+                sweepAngle = -270f * grudge.coerceIn(0.0, 1.0).toFloat(),
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = stroke * 0.55f, cap = StrokeCap.Round),
+            )
         }
     }
 }
@@ -392,25 +598,37 @@ private fun ThreadRow(thread: PersonaThreadEntity) {
 }
 
 @Composable
-private fun NoteRow(note: PersonaNoteEntity) {
-    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp)) {
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Text(
-                text = if (note.ok == 1) note.title else note.title,
-                style = MiuixTheme.textStyles.body1,
+private fun NoteCard(note: PersonaNoteEntity, modifier: Modifier = Modifier) {
+    // 每条用域名散出一个颜色条：一眼能看出"这是另一篇"，又不用真的放封面图。
+    val hues = listOf(0xFFE8A36B, 0xFF6B9BE8, 0xFF8ECF9A, 0xFFC98BE0, 0xFFE0C46B)
+    val accent = Color(hues[(note.topic.hashCode() and 0x7FFFFFFF) % hues.size])
+    Card(modifier = modifier) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .size(width = 22.dp, height = 3.dp)
+                    .background(accent, CircleShape),
             )
-            if (note.feeling.isNotBlank() || note.why.isNotBlank()) {
+            Column(
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(text = note.title, style = MiuixTheme.textStyles.body1)
+                if (note.feeling.isNotBlank() || note.why.isNotBlank()) {
+                    Text(
+                        text = note.feeling.ifBlank { note.why },
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
                 Text(
-                    text = note.feeling.ifBlank { note.why },
+                    text = dayLabel(note.createdAt),
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
-            Text(
-                text = dayLabel(note.createdAt),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
         }
     }
 }
@@ -422,13 +640,20 @@ private fun MemoryRow(entry: MemoryEntry, onForget: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(text = entry.content, style = MiuixTheme.textStyles.body1)
-                Text(
-                    text = "${memorySourceLabel(entry.source)} · ${entry.kind.wire}",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill(
+                        text = memorySourceLabel(entry.source),
+                        color = when (entry.source) {
+                            io.github.mangi.eta.data.model.MemorySource.USER -> MiuixTheme.colorScheme.primary
+                            io.github.mangi.eta.data.model.MemorySource.SELF -> Color(0xFF8ECF9A)
+                            io.github.mangi.eta.data.model.MemorySource.MODEL -> Color(0xFFE8A36B)
+                            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                    )
+                    Pill(text = entry.kind.wire, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
             }
             Text(
                 text = stringResource(R.string.persona_life_forget),
@@ -437,6 +662,17 @@ private fun MemoryRow(entry: MemoryEntry, onForget: () -> Unit) {
                 modifier = Modifier.clickable { onForget() }.padding(start = 12.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun Pill(text: String, color: Color) {
+    Box(
+        modifier = Modifier
+            .background(color.copy(alpha = 0.12f), CircleShape)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(text = text, style = MiuixTheme.textStyles.footnote1, color = color)
     }
 }
 

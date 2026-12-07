@@ -24,6 +24,8 @@ internal data class PersonaLife(
     /** 每个会话最后一次说了什么，用来接上「上次聊到哪」。 */
     val sessions: Map<String, SessionBrief> = emptyMap(),
     val lastUserAt: Long = 0,
+    /** 第一次打开的那天，用来算「相处了几天」。 */
+    val firstSeenAt: Long = 0,
     /** 非助理会话最近的活动，用来判断「对方在忙」。 */
     val lastWorkActivityAt: Long = 0,
     /** 最近一次说话属于哪一天（按 5 点切日），用来算「今天说过话」。 */
