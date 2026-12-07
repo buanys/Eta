@@ -21,16 +21,12 @@ internal class PersonaDigestService(
 ) {
     private val mutex = Mutex()
 
-    suspend fun apply(
-        ops: PersonaDigest.Ops,
-        sessionId: String? = null,
-        applyAffect: Boolean = true,
-    ) {
+    suspend fun apply(ops: PersonaDigest.Ops, sessionId: String? = null) {
         if (ops.isEmpty) return
         mutex.withLock {
             val now = clock()
             applyThreads(ops.threads, now)
-            if (applyAffect) applyAppraisals(ops, sessionId, now)
+            applyAppraisals(ops, sessionId, now)
             if (ops.reminder.isNotBlank()) {
                 persona.updateLife(sessionId) { life, _ -> life.copy(reminder = ops.reminder) }
             }

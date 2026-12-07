@@ -2,7 +2,6 @@ package io.github.mangi.eta.data.repository
 
 import io.github.mangi.eta.agent.persona.PersonaDigest
 import io.github.mangi.eta.agent.persona.PersonaLifeClient
-import io.github.mangi.eta.agent.persona.PersonaProfile
 import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.data.db.PersonaDao
 import io.github.mangi.eta.data.db.PersonaNoteEntity
@@ -79,15 +78,12 @@ internal class PersonaExploreService(
         return Outcome(entity)
     }
 
-    /** 先看它自己在追的事，再看对方的事，最后退到卡里「在意」的那几件；都不碰最近查过的话题。 */
+    /** 先看它自己在追的事，再看对方的事；都不碰最近查过的话题。 */
     private suspend fun pickTopic(): String? {
         val recent = dao.notes(5).map { it.topic }.toSet()
         val self = dao.openThreads("self").map { it.title }
         val user = dao.openThreads("user").map { it.title }
-        val fallback = runCatching {
-            PersonaProfile.card(dao.profile()?.json ?: PersonaProfile.DEFAULT_JSON).topics
-        }.getOrDefault(emptyList())
-        return (self + user + fallback).firstOrNull { it !in recent && it.isNotBlank() }
+        return (self + user).firstOrNull { it !in recent && it.isNotBlank() }
     }
 
     private data class Hit(val title: String, val url: String)
