@@ -21,10 +21,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 这属于预期——失败不报错，也不打扰用户。
  */
 internal object PersonaWatchdog {
-    /** 二十分钟一次：tick 自己判断该不该做事，这里只负责"敲一下"。 */
-    private const val INTERVAL_MS = 20L * 60 * 1000
+    /** 第一次连接后很快敲一下，之后十分钟一拍：让「生活」在装完之后真的动起来。 */
+    private const val INTERVAL_MS = 10L * 60 * 1000
     /** 连接后先等一会儿，避开启动时的资源争抢。 */
-    private const val FIRST_DELAY_MS = 2L * 60 * 1000
+    private const val FIRST_DELAY_MS = 30L * 1000
 
     private val running = AtomicBoolean(false)
     private val started = AtomicBoolean(false)

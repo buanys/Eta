@@ -603,48 +603,51 @@ internal class AgentRuntimeRunExecutor(
                 val used = MemoryUsageJudge.usedIds(injected.injection.items, completedResponse.content)
                 if (used.isNotEmpty()) runBlocking { injected.repository.recordUsage(used) }
             }
-            // 人格只在助理入口生长：学口吻、记长会话、查漂移。
-            if (runProfile === AgentRunProfile.ASSISTANT) {
-                runCatching {
+            // 事件流记「今天发生了什么」，所有对话都写；人格状态与口吻只在助理入口长。
+            // 之前两件事都塞在助理分支里，普通对话聊一整天，生活区也还是空的。
+            runCatching {
+                runBlocking {
                     val now = System.currentTimeMillis()
-                    PersonaSessionBuffer.checkDrift(PERSONA_SCOPE)
-                    val longSession = PersonaSessionBuffer.noteTurn(now)
-                    val batch = PersonaSessionBuffer.recordReply(PERSONA_SCOPE, completedResponse.content, now)
-                    runBlocking {
-                        val dao = PersonaDatabase.get(appContext).personaDao()
-                        val persona = PersonaRepository(dao)
-                        persona.log("chat.user", request.prompt.take(60), conversationId)
-                        persona.log("chat.assistant", completedResponse.content.take(60), conversationId)
+                    val dao = PersonaDatabase.get(appContext).personaDao()
+                    val persona = PersonaRepository(dao)
+                    val companion = runProfile === AgentRunProfile.ASSISTANT
+                    persona.log("chat.user", request.prompt.take(60), conversationId)
+                    persona.log("chat.assistant", completedResponse.content.take(60), conversationId)
+                    if (companion) {
+                        PersonaSessionBuffer.checkDrift(PERSONA_SCOPE)
+                        val longSession = PersonaSessionBuffer.noteTurn(now)
+                        val batch = PersonaSessionBuffer.recordReply(PERSONA_SCOPE, completedResponse.content, now)
                         if (batch != null) persona.learnExpressions(batch, PERSONA_SCOPE, now)
                         if (longSession) persona.record(PersonaEventKind.LONG_SESSION, "聊了四十多轮")
-                        // 每轮抽取：这轮对它是件事就记下来（心情、关系、进行中的事、记忆）。
-                        // 失败一律吞掉——记忆是加分项，不能拖累回复。
+                    }
+                    // 每轮抽取：记忆与进行中的事两条线都记；心情与关系只给助理线。
+                    runCatching {
+                        val threads = dao.activeThreads(8).map { it.title }
+                        val ops = withTimeoutOrNull(DIGEST_TIMEOUT_MS) {
+                            PersonaDigestClient(request.config, controller = runController)
+                                .extract(request.prompt, completedResponse.content, threads)
+                        } ?: return@runCatching
+                        if (ops.isEmpty) return@runCatching
+                        PersonaDigestService(dao, persona).apply(
+                            ops = ops,
+                            sessionId = conversationId,
+                            applyAffect = companion,
+                        )
+                        if (companion) persona.learnReaction(ops.reaction)
+                        PersonaMemoryBridge(
+                            MemoryRepository.forScope(appContext, runProfile.memoryScope),
+                        ).apply(ops.memories)
+                    }
+                    // 后台推进：整理 / 读点东西 / 开口。放独立线程，不拖住这一轮的收尾。
+                    kotlin.concurrent.thread(name = "persona-tick", isDaemon = true) {
                         runCatching {
-                            val threads = dao.activeThreads(8).map { it.title }
-                            val ops = withTimeoutOrNull(DIGEST_TIMEOUT_MS) {
-                                PersonaDigestClient(request.config, controller = runController)
-                                    .extract(request.prompt, completedResponse.content, threads)
-                            } ?: return@runCatching
-                            if (ops.isEmpty) return@runCatching
-                            PersonaDigestService(dao, persona).apply(ops, conversationId)
-                            persona.learnReaction(ops.reaction)
-                            PersonaMemoryBridge(
-                                MemoryRepository.forScope(appContext, runProfile.memoryScope),
-                            ).apply(ops.memories)
-                        }
-                        // 后台推进：整理 / 读点东西。放独立线程，不拖住这一轮的收尾。
-                        kotlin.concurrent.thread(name = "persona-tick", isDaemon = true) {
-                            runCatching {
-                                runBlocking {
-                                    PersonaTick.create(request.config, dao, appContext).run()
-                                }
-                            }
+                            runBlocking { PersonaTick.create(request.config, dao, appContext).run() }
                         }
                     }
-                }.onFailure { throwable ->
-                    AndroidAgentLogger.warnThrottled("persona_learn_failed") {
-                        "Persona learning skipped: type=${throwable.safeLogType()}"
-                    }
+                }
+            }.onFailure { throwable ->
+                AndroidAgentLogger.warnThrottled("persona_learn_failed") {
+                    "Persona learning skipped: type=${throwable.safeLogType()}"
                 }
             }
             AgentRuntimeWire.RunResult(

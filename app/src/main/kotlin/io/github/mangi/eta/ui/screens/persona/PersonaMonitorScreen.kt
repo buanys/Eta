@@ -89,6 +89,8 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
     var draft by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     LaunchedEffect(generation) {
+        // 打开生活区顺手敲一下：不用等下一拍才看到变化（tick 自己有预算与间隔）。
+        if (generation == 0) io.github.mangi.eta.agent.persona.PersonaWatchdog.tickNow(context)
         withContext(Dispatchers.IO) {
             val dao = PersonaDatabase.get(context).personaDao()
             val repository = PersonaRepository(dao)
