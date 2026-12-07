@@ -1515,6 +1515,12 @@
   <string name="persona_diary_long_session">Ran long and got tired</string>
   <string name="persona_diary_interaction">Talked</string>
   <string name="persona_card_title">Persona card</string>
+  <string name="persona_card_voice_label">Voice: %1$s</string>
+  <string name="persona_say_autonomy">Right now it would rather %1$s</string>
+  <string name="persona_autonomy_silent">stay quiet</string>
+  <string name="persona_autonomy_ask">ask one thing</string>
+  <string name="persona_autonomy_assist">help out</string>
+  <string name="persona_autonomy_act">just do it</string>
   <string name="persona_card_traits_label">Traits (separate with 、)</string>
   <string name="persona_card_boundaries_label">Bottom lines (one per line)</string>
   <string name="persona_expression_title">Learned expressions</string>

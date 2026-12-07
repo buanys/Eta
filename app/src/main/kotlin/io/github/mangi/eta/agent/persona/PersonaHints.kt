@@ -19,13 +19,46 @@ internal object PersonaHints {
 
     fun isLateNight(hourOfDay: Int): Boolean = hourOfDay in 0..5
 
-    /** 把状态、习惯表达、纠偏标记合成一行。空表示中性。 */
-    fun compose(stateHint: String, expression: String?, drift: Boolean): String {
+    private val TASKISH = listOf(
+        "帮我", "看看", "查一下", "查查", "提醒", "记得", "待会", "明天", "要不要", "能不能", "顺便",
+    )
+    private val DISMISSIVE = listOf("不用", "别", "算了", "没事", "先不管", "先不理", "闭嘴")
+
+    /** 任务相关度：像在派活就是高分，纯闲聊给低分。 */
+    fun relevanceOf(text: String): Double {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return 0.0
+        if (TASKISH.any { trimmed.contains(it) }) return 0.7
+        if (trimmed.contains('?') || trimmed.contains('？')) return 0.6
+        return 0.3
+    }
+
+    /** 用户这句像不像在打发它：很短，或者是明确的拒绝词。 */
+    fun isDismissive(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return true
+        if (DISMISSIVE.any { trimmed.contains(it) }) return true
+        return trimmed.length <= 4
+    }
+
+    /** 把状态、习惯表达、纠偏标记、自主档位合成一行。空表示中性。 */
+    fun compose(
+        stateHint: String,
+        expression: String?,
+        drift: Boolean,
+        proactive: PersonaAutonomy.Action = PersonaAutonomy.Action.SILENT,
+    ): String {
         val parts = buildList {
             stateHint.trim().removeSurrounding("（", "）").trim()
                 .takeIf { it.isNotEmpty() }?.let(::add)
             expression?.trim()?.takeIf { it.isNotEmpty() }?.let { add("习惯这么说：$it") }
             if (drift) add("最近话有点多，说重点")
+            when (proactive) {
+                PersonaAutonomy.Action.SILENT -> Unit
+                PersonaAutonomy.Action.ASK -> add("有想说的就顺带问一句，别铺垫")
+                PersonaAutonomy.Action.ASSIST -> add("能顺手帮一下就帮，不用等对方开口")
+                PersonaAutonomy.Action.ACT -> add("该做就直接做，做完再说一句")
+            }
         }
         return if (parts.isEmpty()) "" else "（${parts.joinToString("；")}）"
     }

@@ -170,6 +170,26 @@ pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只�
 （纯函数，`MemoryEdgeMathTest` 覆盖）。
 `class`（rule / observation / guess）**不落库**，由 `kind` 派生。
 
+**人格也是独立的库**：`PersonaDatabase.get(context)` → `persona.db`，同样用
+`androidx.sqlite:sqlite-bundled`。人格是「它是谁」，角色卡是「它演谁」，
+生命周期不同，所以不共用 `eta.db` 的角色表。
+
+人格库当前 **v2**：
+
+```
+1 → 2   persona_state 补 proactive_at / ignored_streak / cooldown_until / proactive_count
+        （自主轴的记账；want 分每次现算，不落库）
+```
+
+四张表：`persona_profile`（单行，人格卡 JSON）、`persona_state`（单行，快慢变量 + 自主记账）、
+`persona_expressions`（表达库，按 scope）、`persona_events`（最近 200 条，解释状态来源）。
+**只在 `AgentRunProfile.ASSISTANT` 生效**：普通对话不读也不写，一行都不注入。
+状态演化全在 `agent/persona/PersonaStateMath`，自主轴打分与门槛在 `PersonaAutonomy`
+（都是纯函数，`PersonaStateMathTest` / `PersonaAutonomyTest` 覆盖）。
+身份层 `PersonaProfile` 渲染成一段固定提示，拼在助理系统提示最前；快变量挂在用户消息上，
+不进系统提示——否则每轮都会废掉前缀缓存。
+`persona.db` 与 `memory.db` **都不进备份**（`EtaBackupRepository` 只覆盖主库那几类）。
+
 ---
 
 ## 六、命名约定

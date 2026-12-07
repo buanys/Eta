@@ -42,6 +42,14 @@ internal data class PersonaStateEntity(
     @ColumnInfo(name = "last_reason") val lastReason: String = "",
     @ColumnInfo(name = "last_event_at") val lastEventAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /** 上次顺带主动开口的时间；0 表示还没开过口。 */
+    @ColumnInfo(name = "proactive_at") val proactiveAt: Long = 0,
+    /** 主动之后被忽略的连续次数，满两次进冷却。 */
+    @ColumnInfo(name = "ignored_streak") val ignoredStreak: Int = 0,
+    /** 冷却截止时间；冷却期内自主轴直接沉默。 */
+    @ColumnInfo(name = "cooldown_until") val cooldownUntil: Long = 0,
+    /** 累计主动开口次数，只用来自省，不参与打分。 */
+    @ColumnInfo(name = "proactive_count") val proactiveCount: Int = 0,
 ) {
     companion object {
         const val SINGLETON = 0

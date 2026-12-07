@@ -1373,6 +1373,12 @@
   <string name="persona_diary_long_session">聊太久，累了</string>
   <string name="persona_diary_interaction">聊了一句</string>
   <string name="persona_card_title">人格卡</string>
+  <string name="persona_card_voice_label">語氣：%1$s</string>
+  <string name="persona_say_autonomy">這會兒它想%1$s</string>
+  <string name="persona_autonomy_silent">閉嘴</string>
+  <string name="persona_autonomy_ask">問一句</string>
+  <string name="persona_autonomy_assist">幫一把</string>
+  <string name="persona_autonomy_act">直接做</string>
   <string name="persona_card_traits_label">性格（用、分隔）</string>
   <string name="persona_card_boundaries_label">底線（每行一條）</string>
   <string name="persona_expression_title">學到的表達</string>

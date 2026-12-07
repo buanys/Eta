@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 
 /**
@@ -22,7 +24,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         PersonaExpressionEntity::class,
         PersonaEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 internal abstract class PersonaDatabase : RoomDatabase() {
@@ -41,6 +43,47 @@ internal abstract class PersonaDatabase : RoomDatabase() {
         private fun build(context: Context): PersonaDatabase =
             Room.databaseBuilder(context, PersonaDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
+                .addMigrations(MIGRATION_1_2)
                 .build()
+
+        /**
+         * v1 → v2：给 `persona_state` 补自主轴的记账字段。
+         *
+         * 模型里自主轴「不落库，每次算」指的是 want 分；但「已经开过口」「被忽略几次」
+         * 「冷却到什么时候」必须跨进程活着，不然一关 App 就又开始吵。
+         */
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /** 迁移正文单独抽出来，方便在真机或 instrumented 测试里直接调。 */
+        internal fun migrateToV2(connection: SQLiteConnection) {
+            // 逐列判断，允许历史上已被手工补过列的库重跑。
+            val existing = columnsOf(connection, "persona_state")
+            if ("proactive_at" !in existing) {
+                connection.exec("ALTER TABLE persona_state ADD COLUMN proactive_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("ignored_streak" !in existing) {
+                connection.exec("ALTER TABLE persona_state ADD COLUMN ignored_streak INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("cooldown_until" !in existing) {
+                connection.exec("ALTER TABLE persona_state ADD COLUMN cooldown_until INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("proactive_count" !in existing) {
+                connection.exec("ALTER TABLE persona_state ADD COLUMN proactive_count INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private fun columnsOf(connection: SQLiteConnection, table: String): Set<String> {
+            val names = mutableSetOf<String>()
+            connection.prepare("PRAGMA table_info($table)").use { statement ->
+                while (statement.step()) names += statement.getText(1)
+            }
+            return names
+        }
+
+        private fun SQLiteConnection.exec(sql: String) {
+            prepare(sql).use { statement -> statement.step() }
+        }
     }
 }

@@ -3,10 +3,15 @@ package io.github.mangi.eta.agent.persona
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * 身份层：个人助理「是谁」的那一段。只拼进助理入口的系统提示，普通对话不加。
@@ -34,22 +39,45 @@ internal object PersonaProfile {
         }
     """.trimIndent()
 
+    /** 拆开的卡片，给界面用；坏了或没性格就回默认卡。 */
+    data class Card(
+        val traits: List<String>,
+        val voice: String,
+        val boundaries: List<String>,
+    )
+
+    fun card(json: String): Card {
+        val parsed = parse(json)
+        val traits = traitsOf(parsed)
+        val source = if (traits.isEmpty()) parse(DEFAULT_JSON) else parsed
+        val boundaries = stringsOf(source, "boundaries")
+        return Card(
+            traits = traitsOf(source),
+            voice = voiceOf(source).orEmpty(),
+            boundaries = boundaries,
+        )
+    }
+
+    /** 界面保存时用；字段顺序固定，避免同样的内容每次序列化出不同字节。 */
+    fun encode(traits: List<String>, voice: String, boundaries: List<String>): String = buildJsonObject {
+        putJsonObject("persona") {
+            putJsonArray("traits") { traits.forEach { add(it) } }
+            put("voice", voice)
+            putJsonArray("boundaries") { boundaries.forEach { add(it) } }
+        }
+    }.toString()
+
     /** 人格卡是否可用：能解析且至少有一条性格。 */
     fun isValid(json: String): Boolean = traitsOf(parse(json)).isNotEmpty()
 
     /** 渲染成系统提示里的一段。坏了就用默认卡，不让助理因为一张破卡变成白板。 */
     fun render(json: String): String {
-        val persona = parse(json)
-        val traits = traitsOf(persona)
-        val card = if (traits.isEmpty()) parse(DEFAULT_JSON) else persona
-        val safeTraits = traitsOf(card).ifEmpty { traitsOf(parse(DEFAULT_JSON)) }
-
+        val card = card(json)
         return buildString {
             append("【人格】")
-            append(safeTraits.joinToString("、"))
-            voiceOf(card)?.takeIf { it.isNotBlank() }?.let { append("\n语气：").append(it) }
-            val boundaries = stringsOf(card, "boundaries")
-            if (boundaries.isNotEmpty()) append("\n底线：").append(boundaries.joinToString("；"))
+            append(card.traits.joinToString("、"))
+            card.voice.takeIf { it.isNotBlank() }?.let { append("\n语气：").append(it) }
+            if (card.boundaries.isNotEmpty()) append("\n底线：").append(card.boundaries.joinToString("；"))
         }
     }
 

@@ -12,6 +12,7 @@ import io.github.mangi.eta.core.trace.TraceSpanName
 import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.PersonaDatabase
+import io.github.mangi.eta.agent.persona.PersonaAutonomy
 import io.github.mangi.eta.agent.persona.PersonaEventKind
 import io.github.mangi.eta.agent.persona.PersonaHints
 import io.github.mangi.eta.agent.persona.PersonaProfile
@@ -206,7 +207,9 @@ internal class AgentRuntimeRunExecutor(
                         val now = System.currentTimeMillis()
                         val expression = runCatching { persona.sampleExpression(PERSONA_SCOPE, now) }.getOrNull()
                         val drift = PersonaSessionBuffer.consumeDrift()
-                        PersonaHints.compose(PersonaHints.hint(snapshot), expression, drift) to identity
+                        val proactive = runCatching { persona.autonomy(prompt, snapshot, now) }
+                            .getOrDefault(PersonaAutonomy.Action.SILENT)
+                        PersonaHints.compose(PersonaHints.hint(snapshot), expression, drift, proactive) to identity
                     }
                 }
                 personaResult.onSuccess { (hint, identity) ->

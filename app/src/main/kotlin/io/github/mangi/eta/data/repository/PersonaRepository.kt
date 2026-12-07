@@ -1,7 +1,9 @@
 package io.github.mangi.eta.data.repository
 
 import io.github.mangi.eta.agent.persona.PersonaEventKind
+import io.github.mangi.eta.agent.persona.PersonaAutonomy
 import io.github.mangi.eta.agent.persona.PersonaExpressionBank
+import io.github.mangi.eta.agent.persona.PersonaHints
 import io.github.mangi.eta.agent.persona.PersonaSnapshot
 import io.github.mangi.eta.agent.persona.PersonaStateMath
 import io.github.mangi.eta.agent.persona.PersonaProfile
@@ -119,6 +121,8 @@ internal class PersonaRepository(
     }
 
     private suspend fun persist(snapshot: PersonaSnapshot) {
+        // 自主轴的记账字段不参与状态演化，写状态时原样带过去，别被默认值抹掉。
+        val prev = dao.state()
         dao.upsertState(
             PersonaStateEntity(
                 valence = snapshot.valence,
@@ -129,9 +133,59 @@ internal class PersonaRepository(
                 lastReason = snapshot.lastReason,
                 lastEventAt = snapshot.lastEventAt,
                 updatedAt = clock(),
+                proactiveAt = prev?.proactiveAt ?: 0L,
+                ignoredStreak = prev?.ignoredStreak ?: 0,
+                cooldownUntil = prev?.cooldownUntil ?: 0L,
+                proactiveCount = prev?.proactiveCount ?: 0,
             ),
         )
     }
+
+    /**
+     * 决定这轮要不要顺带开口，并把上一轮的开口结掉。
+     *
+     * 只有开口时才写记账；沉默是默认，不产生写入。失败一律当作沉默——
+     * 主动是加分项，不该因为算不出来就打断正常回复。
+     */
+    suspend fun autonomy(prompt: String, snapshot: PersonaSnapshot, now: Long): PersonaAutonomy.Action {
+        val row = dao.state() ?: return PersonaAutonomy.Action.SILENT
+        val loaded = row.bookkeeping()
+        var book = PersonaAutonomy.settle(loaded, PersonaHints.isDismissive(prompt), now)
+        val want = PersonaAutonomy.want(
+            relevance = PersonaHints.relevanceOf(prompt),
+            relation = snapshot.trust,
+            pressure = 0.0,
+        )
+        val action = PersonaAutonomy.decide(book, want, now)
+        if (action != PersonaAutonomy.Action.SILENT) book = PersonaAutonomy.markSpoke(book, now)
+        if (book != loaded) dao.upsertState(row.copy(bookkeeping = book))
+        return action
+    }
+
+    /** 监控台只读预览：按闲聊基准算它此刻想不想开口，不记账。 */
+    suspend fun autonomyPreview(snapshot: PersonaSnapshot, now: Long): PersonaAutonomy.Action {
+        val book = dao.state()?.bookkeeping() ?: PersonaAutonomy.Bookkeeping()
+        val want = PersonaAutonomy.want(
+            relevance = 0.6,
+            relation = snapshot.trust,
+            pressure = 0.0,
+        )
+        return PersonaAutonomy.decide(book, want, now)
+    }
+
+    private fun PersonaStateEntity.bookkeeping() = PersonaAutonomy.Bookkeeping(
+        proactiveAt = proactiveAt,
+        ignoredStreak = ignoredStreak,
+        cooldownUntil = cooldownUntil,
+        proactiveCount = proactiveCount,
+    )
+
+    private fun PersonaStateEntity.copy(bookkeeping: PersonaAutonomy.Bookkeeping) = copy(
+        proactiveAt = bookkeeping.proactiveAt,
+        ignoredStreak = bookkeeping.ignoredStreak,
+        cooldownUntil = bookkeeping.cooldownUntil,
+        proactiveCount = bookkeeping.proactiveCount,
+    )
 
     private companion object {
         const val EVENT_KEEP = 200
