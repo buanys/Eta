@@ -174,12 +174,18 @@ pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只�
 `androidx.sqlite:sqlite-bundled`。人格是「它是谁」，角色卡是「它演谁」，
 生命周期不同，所以不共用 `eta.db` 的角色表。
 
-人格库当前 **v2**：
+人格库当前 **v6**：
 
 ```
 1 → 2   persona_state 补 proactive_at / ignored_streak / cooldown_until / proactive_count
-        （自主轴的记账；want 分每次现算，不落库）
+2 → 3   persona_life（整块 JSON，一条命的所有"此刻"）+ 事件表补 session_id 与索引
+3 → 4   persona_threads（进行中的事）
+4 → 5   persona_days（日记卡片）+ persona_notes（读过的，失败也留痕）
+5 → 6   persona_growth（每周成长记录，可撤销）
 ```
+
+`persona_life` 是一行 JSON，摊开是：心情、关系（带天数的修正项）、设置、日程、预算、
+各会话摘要、表达偏好、提出去的话。**加字段只要给默认值，不要写迁移**——历史不靠这行，靠只追加的事件流。
 
 四张表：`persona_profile`（单行，人格卡 JSON）、`persona_state`（单行，快慢变量 + 自主记账）、
 `persona_expressions`（表达库，按 scope）、`persona_events`（最近 200 条，解释状态来源）。

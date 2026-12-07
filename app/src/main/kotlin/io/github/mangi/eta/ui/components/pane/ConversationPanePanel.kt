@@ -679,7 +679,7 @@ private fun ConversationHistoryRow(
             }
             if (openPersonaMonitor != null) {
                 GlassPopupItem(
-                    text = stringResource(R.string.persona_monitor_title),
+                    text = stringResource(R.string.persona_life_title),
                     icon = MiuixIcons.Glass.GridView,
                     onClick = {
                         showActionMenu = false
