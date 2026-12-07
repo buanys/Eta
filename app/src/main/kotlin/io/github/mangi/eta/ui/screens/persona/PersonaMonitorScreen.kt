@@ -77,7 +77,7 @@ internal fun PersonaMonitorScreen(onBack: () -> Unit) {
             val repo = PersonaRepository(dao)
             val current = repo.current()
             val recent = dao.recentEvents(EVENT_LIMIT)
-            val count = dao.interactionCount()
+            val count = dao.countEvents("chat.user")
             val json = repo.profileJson()
             val phrases = repo.expressions()
             val action = repo.autonomyPreview(current, System.currentTimeMillis())

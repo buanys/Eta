@@ -70,14 +70,39 @@ internal data class PersonaExpressionEntity(
     @ColumnInfo(name = "last_hit_at") val lastHitAt: Long? = null,
 )
 
-/** 最近若干条状态变化，用来解释「它为什么现在这样」。 */
-@Entity(tableName = "persona_events")
+/** 最近若干条状态变化，用来解释「它为什么现在这样」。只追加，不改写。 */
+@Entity(
+    tableName = "persona_events",
+    indices = [
+        androidx.room.Index("created_at"),
+        androidx.room.Index("kind"),
+    ],
+)
 internal data class PersonaEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** praised / rebuked / late_night / long_session / interaction */
+    /** chat.user / chat.assistant / explore.read / outreach.delivered / affect / memory.add … */
     val kind: String,
-    /** 事件带来的增量快照，JSON，便于复盘。 */
-    @ColumnInfo(name = "delta_json") val deltaJson: String,
-    val reason: String,
+    /** 事件内容，JSON；解释状态时要用到原文。 */
+    @ColumnInfo(name = "delta_json") val dataJson: String = "{}",
+    /** 一句话摘要，便于人看。 */
+    val reason: String = "",
+    @ColumnInfo(name = "session_id") val sessionId: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
 )
+
+/**
+ * 一条命的状态：整块 JSON 一行。
+ *
+ * 不摊成列，是因为这一层会一直长（心情、关系、日程、预算、会话摘要、提出去的话）；
+ * JSON 里加字段只要给默认值，旧数据读出来自动补齐。历史不靠这行，靠事件流。
+ */
+@Entity(tableName = "persona_life")
+internal data class PersonaLifeEntity(
+    @PrimaryKey val id: Int = SINGLETON,
+    val json: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+) {
+    companion object {
+        const val SINGLETON = 0
+    }
+}

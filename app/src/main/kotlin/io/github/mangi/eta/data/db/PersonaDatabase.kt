@@ -23,8 +23,9 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         PersonaStateEntity::class,
         PersonaExpressionEntity::class,
         PersonaEventEntity::class,
+        PersonaLifeEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 internal abstract class PersonaDatabase : RoomDatabase() {
@@ -43,7 +44,7 @@ internal abstract class PersonaDatabase : RoomDatabase() {
         private fun build(context: Context): PersonaDatabase =
             Room.databaseBuilder(context, PersonaDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         /**
@@ -54,6 +55,35 @@ internal abstract class PersonaDatabase : RoomDatabase() {
          */
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /**
+         * v2 → v3：一条命。新增 `persona_life`（整块 JSON 一行），事件流补 `session_id` 与索引。
+         *
+         * 旧 `persona_state` 不删：首次读取时用它给新状态做种子（见 `PersonaLifeStore.seed`），
+         * 之后它只是历史。事件表不加条数上限，只有老数据会被裁掉。
+         */
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV3(connection)
+        }
+
+        internal fun migrateToV3(connection: SQLiteConnection) {
+            connection.exec(
+                "CREATE TABLE IF NOT EXISTS `persona_life` (" +
+                    "`id` INTEGER NOT NULL, `json` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            val events = columnsOf(connection, "persona_events")
+            if ("session_id" !in events) {
+                connection.exec("ALTER TABLE persona_events ADD COLUMN session_id TEXT")
+            }
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_persona_events_created_at` " +
+                    "ON `persona_events` (`created_at`)",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_persona_events_kind` ON `persona_events` (`kind`)",
+            )
         }
 
         /** 迁移正文单独抽出来，方便在真机或 instrumented 测试里直接调。 */

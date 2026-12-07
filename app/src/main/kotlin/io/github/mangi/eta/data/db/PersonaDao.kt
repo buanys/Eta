@@ -22,18 +22,29 @@ internal interface PersonaDao {
     @Insert
     suspend fun insertEvent(event: PersonaEventEntity)
 
-    @Query("SELECT COUNT(*) FROM persona_events WHERE kind = 'interaction'")
-    suspend fun interactionCount(): Int
+    @Insert
+    suspend fun insertEvents(events: List<PersonaEventEntity>)
+
+    @Query("SELECT COUNT(*) FROM persona_events WHERE kind = :kind")
+    suspend fun countEvents(kind: String): Int
 
     @Query("SELECT * FROM persona_events ORDER BY created_at DESC LIMIT :limit")
     suspend fun recentEvents(limit: Int): List<PersonaEventEntity>
 
-    /** 事件表只用于解释，留最近 [keep] 条即可。 */
-    @Query(
-        "DELETE FROM persona_events WHERE id NOT IN " +
-            "(SELECT id FROM persona_events ORDER BY created_at DESC LIMIT :keep)",
-    )
-    suspend fun pruneEvents(keep: Int): Int
+    @Query("SELECT * FROM persona_events WHERE created_at >= :since ORDER BY created_at ASC")
+    suspend fun eventsSince(since: Long): List<PersonaEventEntity>
+
+    /** 事件流只追加，只有很老的才裁掉；上限按条数兜底，避免无限长。 */
+    @Query("DELETE FROM persona_events WHERE created_at < :before")
+    suspend fun pruneEventsBefore(before: Long): Int
+
+    // ---- 一条命（整块 JSON 一行） ----
+
+    @Query("SELECT * FROM persona_life WHERE id = 0")
+    suspend fun life(): PersonaLifeEntity?
+
+    @Upsert
+    suspend fun upsertLife(life: PersonaLifeEntity)
 
     // ---- 表达库（P1 使用，表在 v1 就位，避免再加一次迁移） ----
 
