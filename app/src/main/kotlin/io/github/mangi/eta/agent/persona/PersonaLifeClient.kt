@@ -35,6 +35,32 @@ internal class PersonaLifeClient(
 
     data class Outreach(val speak: Boolean, val text: String, val angle: String)
 
+    data class GrowthProposal(val trait: String, val delta: Double, val because: String)
+
+    /** 这一周的事 → 五个维度的微小变化；每条必须带原因。 */
+    suspend fun growth(days: List<String>, reactions: List<String>): List<GrowthProposal> {
+        if (days.isEmpty()) return emptyList()
+        val payload = buildString {
+            append("【这一周的日子】\n")
+            days.take(7).forEach { append("- ").append(it).append('\n') }
+            if (reactions.isNotEmpty()) {
+                append("\n【对方对她的反应】\n")
+                reactions.take(12).forEach { append("- ").append(it).append('\n') }
+            }
+        }
+        val reply = call(GROWTH_PROMPT, payload) ?: return emptyList()
+        val json = jsonOf(reply) ?: return emptyList()
+        val changes = json.optJSONArray("changes") ?: return emptyList()
+        return (0 until changes.length()).mapNotNull { index ->
+            val item = changes.optJSONObject(index) ?: return@mapNotNull null
+            val trait = item.optString("trait").trim().lowercase()
+            val delta = item.optDouble("delta", 0.0)
+            val because = item.optString("because").trim().take(40)
+            if (trait.isBlank() || because.isBlank()) return@mapNotNull null
+            GrowthProposal(trait, delta, because)
+        }
+    }
+
     /**
      * 想不想现在开口、开什么口。
      *
@@ -138,8 +164,17 @@ internal class PersonaLifeClient(
             share 是"值不值得跟 TA 说"，0 到 1。只有真的读到了才写；正文里没有的东西不要编。
         """.trimIndent()
 
-        val OUTREACH_PROMPT = """
-            你现在想不想主动找对方说句话。只输出 JSON，不要解释：
+        val GROWTH_PROMPT = """
+            看这一周发生的事，说说她哪几个性格维度该动一点点。只输出 JSON：
+            {"changes":[{"trait":"o|c|e|a|n","delta":0.02,"because":"因为哪件具体的事"}]}
+            o 开放、c 较真、e 外向、a 随和、n 敏感。delta 绝对值不超过 0.03。
+            规则：
+            1. 每条必须有具体原因，说不清就别写。
+            2. 没变化就给空数组——不必每周都变。
+            3. 不要因为她被夸一次就往一个方向猛拉。
+        """.trimIndent()
+
+        val OUTREACH_PROMPT = """            你现在想不想主动找对方说句话。只输出 JSON，不要解释：
             {"speak":false,"text":"想说的话，不超过30字，像发微信","angle":"为什么现在说，不超过10字"}
             规则：
             1. 只是想到了、或者有内容可以分享，就 speak=true；没什么非说不可的就 speak=false。

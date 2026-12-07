@@ -3,6 +3,7 @@ package io.github.mangi.eta.data.repository
 import io.github.mangi.eta.agent.persona.PersonaAutonomy
 import io.github.mangi.eta.agent.persona.PersonaEventKind
 import io.github.mangi.eta.agent.persona.PersonaExpressionBank
+import io.github.mangi.eta.agent.persona.PersonaExpressionMath
 import io.github.mangi.eta.agent.persona.PersonaHints
 import io.github.mangi.eta.agent.persona.PersonaProfile
 import io.github.mangi.eta.agent.persona.PersonaSnapshot
@@ -84,11 +85,15 @@ internal class PersonaRepository(
 
     /** 按「权重 × 时间衰减」采样一条，命中即加权重。 */
     suspend fun sampleExpression(scope: String, now: Long): String? {
-        val candidates = dao.expressions(scope).map {
-            PersonaExpressionBank.Candidate(it.id, it.text, it.weight, it.lastHitAt)
-        }
+        val intimacy = store.read().bond.intimacy
+        val candidates = dao.expressions(scope)
+            .filter { PersonaExpressionMath.catchphraseReady(it.weight, intimacy) }
+            .map {
+                PersonaExpressionBank.Candidate(it.id, it.text, it.weight, it.lastHitAt)
+            }
         val picked = PersonaExpressionBank.pick(candidates, now) ?: return null
-        dao.touchExpression(picked.id, PersonaExpressionBank.hit(picked.weight), now)
+        val next = PersonaExpressionMath.used(picked.weight, reaction = 0)
+        dao.touchExpression(picked.id, next, now)
         return picked.text
     }
 
@@ -100,6 +105,43 @@ internal class PersonaRepository(
         dao.pruneEventsBefore(now - EVENT_RETENTION_MS)
         return doomed.size
     }
+
+    // ---- 表达 ----
+
+    /**
+     * 这一轮用哪种回法：情境先过滤（危机/请求/开放），再按学到的偏好采样。
+     * 结果记在 life 里，等下一轮抽取拿到对方的反应时回填。
+     */
+    suspend fun pickStrategy(prompt: String): PersonaExpressionMath.Strategy {
+        val life = store.read()
+        val situation = PersonaExpressionMath.situation(prompt)
+        val allowed = PersonaExpressionMath.allowed(situation)
+        val picked = PersonaExpressionMath.pick(
+            prefs = life.expression.prefs,
+            allowed = allowed,
+            next = { random.nextDouble() },
+        )
+        store.update { current, _ ->
+            current.copy(expression = current.expression.copy(lastStrategy = picked.wire))
+        }
+        return picked
+    }
+
+    /** 对方的反应回填到上一轮用过的那一种上。 */
+    suspend fun learnReaction(reaction: Int) {
+        if (reaction == 0) return
+        store.update { life, _ ->
+            val strategy = PersonaExpressionMath.Strategy.of(life.expression.lastStrategy) ?: return@update life
+            life.copy(
+                expression = life.expression.copy(
+                    prefs = PersonaExpressionMath.learn(life.expression.prefs, strategy, reaction),
+                    lastStrategy = "",
+                ),
+            )
+        }
+    }
+
+    private val random = kotlin.random.Random.Default
 
     // ---- 状态与事件 ----
 

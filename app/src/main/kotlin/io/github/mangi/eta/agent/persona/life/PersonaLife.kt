@@ -30,6 +30,9 @@ internal data class PersonaLife(
     val lastTalkDay: String = "",
     /** 上一轮对话留下的、只生效一次的一句提醒。 */
     val reminder: String = "",
+
+    /** 表达：八种回法的偏好与上一轮用过的那一种。 */
+    val expression: Expression = Expression(),
 ) {
     companion object {
         const val VERSION = 1
@@ -136,6 +139,18 @@ internal data class SessionBrief(
 
 @Serializable
 internal data class PendingUser(val text: String, val eventId: Long)
+
+/**
+ * 表达偏好：哪种回法更像她。
+ *
+ * 只记分数与上一轮用过的那一种——具体说出来的话由模型现编，
+ * 这里管的是「偏向同情、还是偏向调侃」。
+ */
+@Serializable
+internal data class Expression(
+    val prefs: Map<String, Double> = emptyMap(),
+    val lastStrategy: String = "",
+)
 
 /** JSON 编解码。未知字段忽略，默认值全写，旧版本读新文件不会炸。 */
 internal object PersonaLifeCodec {

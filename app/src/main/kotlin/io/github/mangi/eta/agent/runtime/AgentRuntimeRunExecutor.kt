@@ -214,7 +214,14 @@ internal class AgentRuntimeRunExecutor(
                         val drift = PersonaSessionBuffer.consumeDrift()
                         val proactive = runCatching { persona.autonomy(prompt, snapshot, now) }
                             .getOrDefault(PersonaAutonomy.Action.SILENT)
-                        PersonaHints.compose(PersonaHints.hint(snapshot), expression, drift, proactive) to identity
+                        val strategy = runCatching { persona.pickStrategy(prompt) }.getOrNull()
+                        PersonaHints.compose(
+                            PersonaHints.hint(snapshot),
+                            expression,
+                            drift,
+                            proactive,
+                            strategy,
+                        ) to identity
                     }
                 }
                 personaResult.onSuccess { (hint, identity) ->
@@ -620,6 +627,7 @@ internal class AgentRuntimeRunExecutor(
                             } ?: return@runCatching
                             if (ops.isEmpty) return@runCatching
                             PersonaDigestService(dao, persona).apply(ops, conversationId)
+                            persona.learnReaction(ops.reaction)
                             PersonaMemoryBridge(
                                 MemoryRepository.forScope(appContext, runProfile.memoryScope),
                             ).apply(ops.memories)

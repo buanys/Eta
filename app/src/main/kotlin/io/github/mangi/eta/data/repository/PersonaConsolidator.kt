@@ -51,6 +51,7 @@ internal class PersonaConsolidator(
             )
         }
         closeStaleThreads(now)
+        dao.scaleExpressionWeights(io.github.mangi.eta.agent.persona.PersonaExpressionMath.CATCHPHRASE_DECAY)
         persona.updateLife { life, _ -> life.copy(schedule = life.schedule.copy(consolidate = now)) }
         return card != null
     }

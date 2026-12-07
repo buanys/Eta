@@ -16,6 +16,7 @@ import io.github.mangi.eta.agent.runtime.AgentRunController
 internal class PersonaTick(
     private val persona: PersonaRepository,
     private val consolidator: PersonaConsolidator,
+    private val growth: PersonaGrowthService,
     private val explore: PersonaExploreService,
     private val outreach: PersonaOutreachService,
     private val clock: () -> Long = { System.currentTimeMillis() },
@@ -30,6 +31,11 @@ internal class PersonaTick(
         if (consolidator.due(now)) {
             val wrote = runCatching { consolidator.run(now) }.getOrDefault(false)
             return if (wrote) Outcome("写了一天的卡片") else Outcome("整理过了")
+        }
+
+        if (runCatching { growth.due(now) }.getOrDefault(false)) {
+            val changed = runCatching { growth.run(now) }.getOrDefault(0)
+            return Outcome(if (changed > 0) "性格动了 $changed 处" else "成长看过了")
         }
 
         if (life.settings.explore && budgetLeft(life, now) > 0 && now - life.schedule.explore >= EXPLORE_INTERVAL_MS) {
@@ -109,6 +115,7 @@ internal class PersonaTick(
             return PersonaTick(
                 persona = persona,
                 consolidator = PersonaConsolidator(dao, persona, client),
+                growth = PersonaGrowthService(dao, persona, client),
                 explore = PersonaExploreService(
                     dao = dao,
                     web = web,

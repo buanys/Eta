@@ -27,8 +27,9 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
         PersonaThreadEntity::class,
         PersonaDayEntity::class,
         PersonaNoteEntity::class,
+        PersonaGrowthEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 internal abstract class PersonaDatabase : RoomDatabase() {
@@ -47,7 +48,7 @@ internal abstract class PersonaDatabase : RoomDatabase() {
         private fun build(context: Context): PersonaDatabase =
             Room.databaseBuilder(context, PersonaDatabase::class.java, DATABASE_NAME)
                 .setDriver(BundledSQLiteDriver())
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
 
         /**
@@ -58,6 +59,29 @@ internal abstract class PersonaDatabase : RoomDatabase() {
          */
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = migrateToV2(connection)
+        }
+
+        /**
+         * v5 → v6：每周成长记录。
+         *
+         * 只追加，撤销是打标记不是删除——「她为什么变成现在这样」要能一路查回去。
+         */
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(connection: SQLiteConnection) = migrateToV6(connection)
+        }
+
+        internal fun migrateToV6(connection: SQLiteConnection) {
+            connection.exec(
+                "CREATE TABLE IF NOT EXISTS `persona_growth` (" +
+                    "`id` TEXT NOT NULL, `trait` TEXT NOT NULL, " +
+                    "`before_value` REAL NOT NULL, `after_value` REAL NOT NULL, " +
+                    "`because` TEXT NOT NULL, `created_at` INTEGER NOT NULL, " +
+                    "`undone` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
+            )
+            connection.exec(
+                "CREATE INDEX IF NOT EXISTS `index_persona_growth_created_at` " +
+                    "ON `persona_growth` (`created_at`)",
+            )
         }
 
         /**

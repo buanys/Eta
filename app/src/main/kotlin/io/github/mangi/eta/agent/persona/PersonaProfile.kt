@@ -44,6 +44,8 @@ internal object PersonaProfile {
         val traits: List<String>,
         val voice: String,
         val boundaries: List<String>,
+        /** 五维：o/c/e/a/n，0..1。用户没设过就是空。 */
+        val traits5: Map<String, Double> = emptyMap(),
     )
 
     fun card(json: String): Card {
@@ -55,17 +57,32 @@ internal object PersonaProfile {
             traits = traitsOf(source),
             voice = voiceOf(source).orEmpty(),
             boundaries = boundaries,
+            traits5 = fiveOf(source),
         )
     }
 
-    /** 界面保存时用；字段顺序固定，避免同样的内容每次序列化出不同字节。 */
-    fun encode(traits: List<String>, voice: String, boundaries: List<String>): String = buildJsonObject {
+    /** 编码时的 traits5 一并写回，没设过就省略，避免默认卡凭空多出一段。 */
+    fun encode(
+        traits: List<String>,
+        voice: String,
+        boundaries: List<String>,
+        traits5: Map<String, Double> = emptyMap(),
+    ): String = buildJsonObject {
         putJsonObject("persona") {
             putJsonArray("traits") { traits.forEach { add(it) } }
             put("voice", voice)
             putJsonArray("boundaries") { boundaries.forEach { add(it) } }
+            if (traits5.isNotEmpty()) {
+                putJsonObject("traits5") { traits5.forEach { (key, value) -> put(key, value) } }
+            }
         }
     }.toString()
+
+    private fun fiveOf(persona: JsonObject?): Map<String, Double> = runCatching {
+        persona?.get("traits5")?.jsonObject
+            ?.mapValues { (it.value as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: 0.5 }
+            .orEmpty()
+    }.getOrDefault(emptyMap())
 
     /** 人格卡是否可用：能解析且至少有一条性格。 */
     fun isValid(json: String): Boolean = traitsOf(parse(json)).isNotEmpty()

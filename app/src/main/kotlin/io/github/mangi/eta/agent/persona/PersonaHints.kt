@@ -64,10 +64,12 @@ internal object PersonaHints {
         expression: String?,
         drift: Boolean,
         proactive: PersonaAutonomy.Action = PersonaAutonomy.Action.SILENT,
+        strategy: PersonaExpressionMath.Strategy? = null,
     ): String {
         val parts = buildList {
             stateHint.trim().removeSurrounding("（", "）").trim()
                 .takeIf { it.isNotEmpty() }?.let(::add)
+            strategy?.let { add("这一轮更像「${it.label}」") }
             expression?.trim()?.takeIf { it.isNotEmpty() }?.let { add("习惯这么说：$it") }
             if (drift) add("最近话有点多，说重点")
             when (proactive) {

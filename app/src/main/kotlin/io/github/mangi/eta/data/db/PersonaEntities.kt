@@ -135,6 +135,19 @@ internal data class PersonaDayEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long,
 )
 
+/** 每周的性格微调。每一步都能查到原因、能撤销。 */
+@Entity(tableName = "persona_growth", indices = [Index(value = ["created_at"])])
+internal data class PersonaGrowthEntity(
+    @PrimaryKey val id: String,
+    /** o / c / e / a / n */
+    val trait: String,
+    @ColumnInfo(name = "before_value") val beforeValue: Double,
+    @ColumnInfo(name = "after_value") val afterValue: Double,
+    val because: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    val undone: Int = 0,
+)
+
 /** 它自己读的东西。失败也记一条，`ok = 0`——这是它不编的证据。 */
 @Entity(tableName = "persona_notes", indices = [Index(value = ["created_at"])])
 internal data class PersonaNoteEntity(

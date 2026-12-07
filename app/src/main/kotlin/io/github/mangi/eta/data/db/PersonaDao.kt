@@ -46,6 +46,10 @@ internal interface PersonaDao {
     @Upsert
     suspend fun upsertLife(life: PersonaLifeEntity)
 
+    /** 每晚让不用的口头禅慢慢退场。 */
+    @Query("UPDATE persona_expressions SET weight = weight * :factor")
+    suspend fun scaleExpressionWeights(factor: Double)
+
     // ---- 进行中的事 ----
 
     @Query("SELECT * FROM persona_threads WHERE status = 'open' AND owner = :owner ORDER BY next_check_at ASC")
@@ -91,6 +95,20 @@ internal interface PersonaDao {
 
     @Query("SELECT COUNT(*) FROM persona_notes WHERE created_at >= :since AND ok = 1")
     suspend fun countNotesSince(since: Long): Int
+
+    // ---- 成长 ----
+
+    @Upsert
+    suspend fun upsertGrowth(growth: PersonaGrowthEntity)
+
+    @Query("SELECT * FROM persona_growth ORDER BY created_at DESC LIMIT :limit")
+    suspend fun growth(limit: Int): List<PersonaGrowthEntity>
+
+    @Query("SELECT * FROM persona_growth WHERE id = :id")
+    suspend fun growthRecord(id: String): PersonaGrowthEntity?
+
+    @Query("UPDATE persona_growth SET undone = 1 WHERE id = :id")
+    suspend fun markGrowthUndone(id: String)
 
     // ---- 表达库（P1 使用，表在 v1 就位，避免再加一次迁移） ----
 
