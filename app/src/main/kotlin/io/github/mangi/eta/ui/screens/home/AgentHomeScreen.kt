@@ -12,6 +12,7 @@ import io.github.mangi.eta.ui.components.chat.AgentConversationLoadState
 import io.github.mangi.eta.ui.components.LocalRoleplayChat
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
+import io.github.mangi.eta.agent.plugin.model.PendingPluginInstall
 import io.github.mangi.eta.ui.components.chat.chatConversationCompositionKey
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.ConversationHistoryLoadState
@@ -37,6 +38,10 @@ internal fun AgentHomeScreen(
     isDrawerOpen: Boolean = false,
     isBranching: Boolean = false,
     topInset: Dp = 0.dp,
+    pendingPluginInstall: PendingPluginInstall? = null,
+    pendingPluginInstallBusy: Boolean = false,
+    onConfirmPluginInstall: (String) -> Unit = {},
+    onDismissPluginInstall: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // key 内保持完整分支，避免提前返回遗留无法转换为 DEX 的编译器标记。
@@ -107,6 +112,10 @@ internal fun AgentHomeScreen(
                     onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
                     onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },
                     isDrawerOpen = isDrawerOpen,
+                    pendingPluginInstall = pendingPluginInstall,
+                    pendingPluginInstallBusy = pendingPluginInstallBusy,
+                    onConfirmPluginInstall = onConfirmPluginInstall,
+                    onDismissPluginInstall = onDismissPluginInstall,
                     modifier = modifier,
                 )
             }

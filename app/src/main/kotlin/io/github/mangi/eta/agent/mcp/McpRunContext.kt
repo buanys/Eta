@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.mcp
 
 import android.util.Base64
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.plugin.tool.PluginToolExecutor
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
@@ -283,12 +284,17 @@ internal class McpToolExecutor(
 internal class RoutingToolExecutor(
     private val local: AgentModelClient.ToolExecutor,
     private val mcp: McpToolExecutor,
+    private val plugin: PluginToolExecutor? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
-    override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult =
-        if (mcp.contains(toolCall.name)) mcp.execute(toolCall) else local.execute(toolCall)
+    override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult = when {
+        mcp.contains(toolCall.name) -> mcp.execute(toolCall)
+        plugin?.contains(toolCall.name) == true -> plugin.execute(toolCall)
+        else -> local.execute(toolCall)
+    }
 
     override fun close() {
         runCatching { mcp.close() }
+        plugin?.let { runCatching { it.close() } }
         (local as? AutoCloseable)?.let { runCatching { it.close() } }
     }
 }

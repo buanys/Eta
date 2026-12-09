@@ -1371,6 +1371,11 @@ internal class AgentAppState(
         persistConversations()
     }
 
+    /** 把一段话填进输入框，不发送。用于「让 AI 帮我做插件」这类跳转。 */
+    fun prefillDraft(text: String) {
+        updateCurrentConversation(homeState.copy(input = text), updateTimestamp = false)
+    }
+
     fun branchConversation(conversationId: String, messageId: String, draftText: String = homeState.input) {
         if (selectedConversationId != conversationId || branchingConversationId != null || persistencePaused ||
             !homeState.isConversationLoaded || homeState.isStreaming || homeState.isCompacting ||

@@ -37,3 +37,9 @@ google-services.json
 
 # 本地 JS 语法校验环境
 .venv-jscheck/
+
+# 本地 adb 调试环境
+.venv-adb/
+
+# 本地检测靶场（独立模块，不进仓库；需要时在 settings.gradle.kts 临时 include）
+/harness/

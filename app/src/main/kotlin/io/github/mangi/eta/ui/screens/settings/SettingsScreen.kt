@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.Info
@@ -559,6 +560,11 @@ private fun SettingsPageContent(
                     title = stringResource(R.string.route_skills),
                     startAction = { SettingsIcon(Icons.Rounded.ImportContacts) },
                     onClick = { onNavigate(AppRoute.Skills) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.route_plugins),
+                    startAction = { SettingsIcon(Icons.Rounded.Extension) },
+                    onClick = { onNavigate(AppRoute.Plugins) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.route_mcp_servers),

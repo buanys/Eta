@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.mangi.eta.ui.state.AgentAppState
+import io.github.mangi.eta.ui.state.AgentPluginsStore
 import io.github.mangi.eta.ui.state.AgentMemoryStore
 import io.github.mangi.eta.ui.state.AgentSkillsStore
 import io.github.mangi.eta.ui.state.PermissionHealthStore
@@ -15,6 +16,7 @@ internal class AgentAppViewModel(application: Application) : AndroidViewModel(ap
         scope = viewModelScope,
     )
     val skills = AgentSkillsStore(application, viewModelScope)
+    val plugins = AgentPluginsStore(application, viewModelScope)
     val memory = AgentMemoryStore(application, viewModelScope)
     val permissionHealth = PermissionHealthStore(application, viewModelScope)
     private val terminalHost = TerminalSessionHost.get(application)

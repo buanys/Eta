@@ -18,6 +18,8 @@ import io.github.mangi.eta.agent.persona.PersonaHints
 import io.github.mangi.eta.agent.persona.PersonaProfile
 import io.github.mangi.eta.agent.persona.PersonaSessionBuffer
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.plugin.tool.PluginRunSnapshot
+import io.github.mangi.eta.agent.plugin.tool.PluginToolExecutor
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
@@ -377,9 +379,22 @@ internal class AgentRuntimeRunExecutor(
                 pendingSkillConflict = pendingSkillConflict,
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
             )
+            // 插件：只在对话里载入快照，插件注册的工具按本轮目录发布；执行器随 run 关闭。
+            val pluginSnapshot = if (request.operation == AgentRuntimeWire.OP_CHAT) {
+                runCatching { PluginRunSnapshot.load(appContext) }.getOrElse { throwable ->
+                    AndroidAgentLogger.warnThrottled("agent_plugin_snapshot_failed") {
+                        "Plugin tool snapshot unavailable: type=${throwable.safeLogType()}"
+                    }
+                    PluginRunSnapshot.EMPTY
+                }
+            } else {
+                PluginRunSnapshot.EMPTY
+            }
+            val activePluginExecutor = PluginToolExecutor(appContext, pluginSnapshot)
             val routingExecutor = RoutingToolExecutor(
                 local = executor,
                 mcp = McpToolExecutor(mcpSnapshot),
+                plugin = activePluginExecutor,
             )
             toolExecutor = routingExecutor
             toolsBinding = runController.register(routingExecutor::close)
@@ -462,6 +477,7 @@ internal class AgentRuntimeRunExecutor(
                 includeScheduledSelfRunTools = scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
             )
+            pluginSnapshot.appendModelTools(runTools)
             val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
                 if (scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools) {
                     { sourceTools ->

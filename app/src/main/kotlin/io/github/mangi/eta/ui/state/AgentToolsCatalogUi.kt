@@ -154,5 +154,14 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                     ToolItemUi("list_directory", context.getString(R.string.tool_ui_list_directory_96e765), context.getString(R.string.tool_ui_list_directory_contents_feff30)),
                 ),
             ),
+            ToolGroupUi(
+                id = "plugins",
+                title = context.getString(R.string.tool_group_plugins),
+                tools = listOf(
+                    ToolItemUi("plugin_list", context.getString(R.string.tool_plugin_list), context.getString(R.string.tool_plugin_list_desc)),
+                    ToolItemUi("plugin_validate", context.getString(R.string.tool_plugin_validate), context.getString(R.string.tool_plugin_validate_desc)),
+                    ToolItemUi("plugin_stage_install", context.getString(R.string.tool_plugin_stage_install), context.getString(R.string.tool_plugin_stage_install_desc)),
+                ),
+            ),
         )
     )

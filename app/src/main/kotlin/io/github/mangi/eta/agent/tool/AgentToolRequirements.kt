@@ -46,6 +46,7 @@ internal object AgentToolRequirements {
             "skills_inspect_github", "skills_install_from_github",
             "generate_image",
             "update_task_list",
+            "plugin_list", "plugin_validate", "plugin_stage_install",
         )
         register(
             RootRequirement.PARTIAL,

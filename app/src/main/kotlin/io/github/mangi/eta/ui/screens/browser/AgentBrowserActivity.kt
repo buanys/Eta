@@ -25,6 +25,7 @@ class AgentBrowserActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge()
+        val initialUrl = intent.getStringExtra(EXTRA_INITIAL_URL)?.takeIf { it.isNotBlank() }
         val session = BrowserSessionRegistry.get(sessionKey)
         lifecycleScope.launch {
             val initialAppearance = AppearanceSettingsRepository.settings()
@@ -45,15 +46,21 @@ class AgentBrowserActivity : ComponentActivity() {
                     AgentBrowserScreen(session = session, onBack = ::finish)
                 }
             }
+            if (initialUrl != null) {
+                runCatching { session.navigateFromUser(this@AgentBrowserActivity, initialUrl) }
+            }
         }
     }
 
     companion object {
         private const val EXTRA_SESSION_KEY = "io.github.mangi.eta.extra.BROWSER_SESSION_KEY"
+        private const val EXTRA_INITIAL_URL = "io.github.mangi.eta.extra.BROWSER_INITIAL_URL"
 
-        fun createIntent(context: Context, sessionKey: String): Intent {
+        fun createIntent(context: Context, sessionKey: String, initialUrl: String? = null): Intent {
             require(sessionKey.isNotBlank())
-            return Intent(context, AgentBrowserActivity::class.java).putExtra(EXTRA_SESSION_KEY, sessionKey)
+            return Intent(context, AgentBrowserActivity::class.java)
+                .putExtra(EXTRA_SESSION_KEY, sessionKey)
+                .putExtra(EXTRA_INITIAL_URL, initialUrl)
         }
     }
 }

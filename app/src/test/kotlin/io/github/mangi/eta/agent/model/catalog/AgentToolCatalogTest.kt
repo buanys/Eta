@@ -182,7 +182,10 @@ class AgentToolCatalogTest {
         val properties = add.getJSONObject("parameters").getJSONObject("properties")
         assertEquals(200, properties.getJSONObject("content").getInt("maxLength"))
         assertEquals(
-            listOf("fact", "preference", "constraint", "authorization", "taboo", "inference"),
+            listOf(
+                "fact", "preference", "constraint", "authorization", "taboo", "inference",
+                "event", "promise", "moment", "self", "opinion",
+            ),
             properties.getJSONObject("kind").getJSONArray("enum").stringValues(),
         )
     }
