@@ -103,4 +103,5 @@
     <string name="flat_reasoning_short_high">High</string>
     <string name="flat_reasoning_short_xhigh">XHigh</string>
     <string name="flat_reasoning_short_max">Max</string>
+    <string name="link_confirm_open_app">Open App</string>
 </resources>

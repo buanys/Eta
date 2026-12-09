@@ -103,4 +103,5 @@
     <string name="flat_reasoning_short_high">高</string>
     <string name="flat_reasoning_short_xhigh">超高</string>
     <string name="flat_reasoning_short_max">最高</string>
+    <string name="link_confirm_open_app">開啟應用</string>
 </resources>
