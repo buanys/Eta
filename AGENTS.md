@@ -130,7 +130,7 @@ App / 语音 / 定时
 
 ## 五、数据库
 
-当前版本 **35**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
+当前版本 **37**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
 
 ```
 30 → 31   conversation_messages.sources_json（上游）
@@ -139,7 +139,14 @@ App / 语音 / 定时
           + 幂等补齐旧库缺失的 sources_json
 33 → 34   空迁移。记忆条目化原本计划进主库，后改到独立 memory.db
 34 → 35   删掉 v34 可能残留的 memory_entries / memory_audit / memory_fts
+35 → 36   （上游）subagent_sessions 等
+36 → 37   补 projects 表、conversations.project_id、provider_models 新列，
+          幂等建 usage_events / trace_spans / trace_golden_paths
+          —— 上游与本地各占过一遍 32–35，这条把两条路径并到 37
 ```
+
+> `MIGRATION_36_37` 用 `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` 判断加列，
+> 两条路径（老本地库缺 projects、上游库缺 usage/trace）各跑两遍均零结构变化。
 
 共 21 张表，`<6` 的老库走 `fallbackToDestructiveMigration` 直接清空（历史包袱，不是设计）。
 
@@ -170,31 +177,9 @@ pinned / status / valid_to / superseded_by / revision）、`memory_audit`（只�
 （纯函数，`MemoryEdgeMathTest` 覆盖）。
 `class`（rule / observation / guess）**不落库**，由 `kind` 派生。
 
-**人格也是独立的库**：`PersonaDatabase.get(context)` → `persona.db`，同样用
-`androidx.sqlite:sqlite-bundled`。人格是「它是谁」，角色卡是「它演谁」，
-生命周期不同，所以不共用 `eta.db` 的角色表。
-
-人格库当前 **v6**：
-
-```
-1 → 2   persona_state 补 proactive_at / ignored_streak / cooldown_until / proactive_count
-2 → 3   persona_life（整块 JSON，一条命的所有"此刻"）+ 事件表补 session_id 与索引
-3 → 4   persona_threads（进行中的事）
-4 → 5   persona_days（日记卡片）+ persona_notes（读过的，失败也留痕）
-5 → 6   persona_growth（每周成长记录，可撤销）
-```
-
-`persona_life` 是一行 JSON，摊开是：心情、关系（带天数的修正项）、设置、日程、预算、
-各会话摘要、表达偏好、提出去的话。**加字段只要给默认值，不要写迁移**——历史不靠这行，靠只追加的事件流。
-
-四张表：`persona_profile`（单行，人格卡 JSON）、`persona_state`（单行，快慢变量 + 自主记账）、
-`persona_expressions`（表达库，按 scope）、`persona_events`（最近 200 条，解释状态来源）。
-**只在 `AgentRunProfile.ASSISTANT` 生效**：普通对话不读也不写，一行都不注入。
-状态演化全在 `agent/persona/PersonaStateMath`，自主轴打分与门槛在 `PersonaAutonomy`
-（都是纯函数，`PersonaStateMathTest` / `PersonaAutonomyTest` 覆盖）。
-身份层 `PersonaProfile` 渲染成一段固定提示，拼在助理系统提示最前；快变量挂在用户消息上，
-不进系统提示——否则每轮都会废掉前缀缓存。
-`persona.db` 与 `memory.db` **都不进备份**（`EtaBackupRepository` 只覆盖主库那几类）。
+**人格系统已删除**（2026-12-11）：方向转向个人 AI 助理，`persona.db`
+与 `agent/persona/` 全包已移除，代码里不再有任何调用。设备上残留的 `persona.db`
+文件可以随时删。
 
 ---
 
