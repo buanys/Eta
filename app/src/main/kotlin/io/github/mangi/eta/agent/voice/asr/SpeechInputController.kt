@@ -183,7 +183,7 @@ internal class SpeechInputController(
                         recording?.cancel()
                     }
                 }
-                if (text.isBlank()) {
+                if (!text.hasSpokenContent()) {
                     throw SpeechFailure(
                         SpeechErrorCode.NO_SPEECH,
                         AppStrings.get(R.string.voice_i18n_no_speech_recognized, "没有识别到语音，请重试"),
@@ -266,3 +266,11 @@ internal class SpeechInputController(
         capturing = false
     }
 }
+
+/**
+ * 识别结果里是否真的有人说的话。
+ *
+ * 只判 [Char.isBlank] 不够：对着静音，服务端常常吐回一个「。」或「……」，
+ * 这些会被当成有效输入直接发进对话。按「至少有一个文字或数字」判定。
+ */
+internal fun String.hasSpokenContent(): Boolean = any { it.isLetterOrDigit() }

@@ -37,8 +37,12 @@ internal object ModuleConfig {
         "com.oplus.infocollection.data.CollectionStartInfo"
     const val SYSTEM_SERVER_CLASS = "com.android.server.SystemServer"
     const val PHONE_WINDOW_MANAGER_CLASS = "com.android.server.policy.PhoneWindowManager"
+    const val PHONE_WINDOW_MANAGER_EXT_CLASS =
+        "com.android.server.policy.PhoneWindowManagerExtImpl"
     const val OP_LUS_SPEECH_HANDLER_CLASS =
         "com.android.server.policy.PhoneWindowManagerExtImpl\$OplusSpeechHandler"
+    /** 所有物理键的早期分发点，早于音量调整。 */
+    const val KEY_INTERCEPT_METHOD = "overrideInterceptKeyBeforeQueueing"
 
     const val CIRCLE_TO_SEARCH_ENTRYPOINT = 2
     const val COLOR_DIRECT_EXTRA_START_INFO = "startInfo"
@@ -46,6 +50,12 @@ internal object ModuleConfig {
     const val COLOR_DIRECT_DOUBLE_FINGER_COUNT = 2
     const val OP_LUS_ASSIST_MESSAGE_WHAT = 0x3F3
     const val INTERCEPT_DEDUP_WINDOW_MS = 1_000L
+
+    /**
+     * 长按触发后判定「手还在按」的窗口。
+     * 低于 120ms 吃不住手指抬起抖动，高于 350ms 会把「叫出来就松手」误判成说话。
+     */
+    const val HOLD_JUDGE_WINDOW_MS = 200L
 
     const val SPOOF_MANUFACTURER = "samsung"
     const val SPOOF_BRAND = "samsung"

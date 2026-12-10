@@ -154,4 +154,8 @@
     <string name="voice_i18n_minimax_tts_auth_failed">MiniMax 驗證失敗，請檢查 API Key</string>
     <string name="voice_i18n_minimax_tts_invalid_config">MiniMax 無法處理目前文字或音色，請檢查設定</string>
     <string name="voice_i18n_minimax_tts_failed_code">MiniMax 語音合成失敗（%1$d）</string>
+    <string name="voice_editor_copy">複製</string>
+    <string name="voice_editor_paste">貼上</string>
+    <string name="voice_editor_select_all">全選</string>
+    <string name="voice_editor_clear">清空</string>
 </resources>

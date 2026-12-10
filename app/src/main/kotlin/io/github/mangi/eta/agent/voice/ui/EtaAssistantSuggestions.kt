@@ -3,8 +3,9 @@ package io.github.mangi.eta.agent.voice.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -25,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -44,14 +46,14 @@ private val assistantSuggestionResIds = listOf(
     R.string.voice_i18n_suggestion_extract_key_info,
 )
 
-private val suggestionEnterEasing = CubicBezierEasing(0.20f, 0f, 0f, 1f)
-
 @Composable
 internal fun EtaAssistantSuggestions(
     onSuggestionClick: (String) -> Unit,
     colors: EtaVoicePanelColors,
     modifier: Modifier = Modifier,
     visible: Boolean = true,
+    /** 菜单顶替这一行时把建议条淡掉，但保留它的高度，面板才不会跟着跳。 */
+    contentAlpha: Float = 1f,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -64,14 +66,15 @@ internal fun EtaAssistantSuggestions(
     ) {
         Row(
             modifier = Modifier
+                .graphicsLayer { this.alpha = contentAlpha }
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 // 阴影与按压回弹留在横向滚动裁剪框内部，避免上下边缘被水平视口截平。
-                .padding(top = 6.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(top = 10.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             assistantSuggestionResIds.forEachIndexed { index, resId ->
                 val suggestion = stringResource(resId)
                 val progress = remember(resId) { Animatable(0f) }
@@ -82,16 +85,16 @@ internal fun EtaAssistantSuggestions(
                     if (visible) {
                         progress.snapTo(0f)
                         opacity.snapTo(0f)
-                        if (index > 0) delay(index * 42L)
+                        if (index > 0) delay(index * 55L)
                         coroutineScope {
                             launch {
                                 progress.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = tween(250, easing = suggestionEnterEasing),
+                                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 460f),
                                 )
                             }
                             launch {
-                                opacity.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+                                opacity.animateTo(1f, tween(140, easing = LinearOutSlowInEasing))
                             }
                         }
                     } else {
@@ -103,7 +106,7 @@ internal fun EtaAssistantSuggestions(
                 }
                 Box(
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(32.dp)
                         .graphicsLayer {
                             val p = progress.value
                             alpha = opacity.value
@@ -114,10 +117,11 @@ internal fun EtaAssistantSuggestions(
                         }
                         .assistantPressMotion(press, enabled = visible, cancelOnConsumedMove = true)
                         .assistantCapsule(
-                            surfaceColor = colors.chipBackground,
+                            // 建议退到背景里：只留一道细描边，不再和输入条抢同一种实色胶囊。
+                            surfaceColor = Color.Transparent,
                             strokeColor = colors.chipStroke,
                             dark = colors.dark,
-                            elevation = AssistantCapsuleElevation.Chip,
+                            elevation = AssistantCapsuleElevation.InlineControl,
                             interactive = visible,
                             interactionSource = interactionSource,
                             pressMotion = press,

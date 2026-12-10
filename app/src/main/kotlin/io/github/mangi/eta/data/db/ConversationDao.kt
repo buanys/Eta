@@ -136,8 +136,9 @@ internal interface ConversationDao : ChunkedTextDao {
     @Query("SELECT IFNULL(MAX(sort_index), -1) FROM conversation_messages WHERE conversation_id = :conversationId")
     suspend fun maxMessageSortIndex(conversationId: String): Int
 
+    // 不带 type 过滤：工具调用与思考记录也要一起还原，否则面板里只剩正文。
     @Query("SELECT * FROM conversation_messages WHERE conversation_id = :conversationId " +
-        "AND type IN ('user', 'assistant') ORDER BY sort_index DESC LIMIT :limit")
+        "ORDER BY sort_index DESC LIMIT :limit")
     suspend fun recentMessageRows(conversationId: String, limit: Int): List<ConversationMessageEntity>
 
     @Query("SELECT * FROM conversation_messages WHERE conversation_id = :conversationId AND type IN ('user', 'assistant') " +

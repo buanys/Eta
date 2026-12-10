@@ -12,8 +12,10 @@ import android.Manifest
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.net.Uri
@@ -21,6 +23,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -101,6 +104,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.mangi.eta.agent.voice.asr.SpeechInputController
 import io.github.mangi.eta.agent.voice.tts.SpeechPlaybackController
+import io.github.mangi.eta.core.AssistantHoldProtocol
+import io.github.mangi.eta.core.ModuleConfig
 
 /**
  * Eta 数字助理的用户界面窗口。
@@ -147,7 +152,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private val conversationKey = AssistantConversation.ID
 
     /** 面板上最多铺多少条历史，避免长会话一次渲染过多。 */
-    private val uiHistoryLimit = 60
+    private val uiHistoryLimit = 200
     private var conversationHistory = emptyList<AgentModelClient.ConversationMessage>()
 
     private var windowManager: WindowManager? = null
@@ -175,6 +180,37 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private var inputFocusRequestKey by mutableIntStateOf(-1)
     private var uiState by mutableStateOf(EtaVoiceUiState())
 
+    /** 长按按住说话：正在按住的录音会话。null 表示当前不是长按输入。 */
+    private var holdCaptureJob: Job? = null
+    private var holdCaptureActive = false
+    private var holdJudging = false
+    private var holdJudgeJob: Job? = null
+
+    /**
+     * 长按期间的按键回传。hook 在 system_server 发，只能开 exported 接收器；
+     * 因此按发送方 uid 校验，只认 system。
+     */
+    private val holdKeyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AssistantHoldProtocol.ACTION) return
+            // getSentFromUid 在部分机型/发送路径下返回 -1（无法确定来源），
+            // 这时不能一刀切丢弃，否则 system_server 发的广播会被当成陌生来源。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val fromUid = sentFromUid
+                if (fromUid != -1 && fromUid != Process.SYSTEM_UID && fromUid != Process.myUid()) {
+                    return
+                }
+            }
+            val state = intent.getStringExtra(AssistantHoldProtocol.EXTRA_STATE)
+            when (state) {
+                AssistantHoldProtocol.STATE_ARMED,
+                AssistantHoldProtocol.STATE_HEARTBEAT -> onHoldTick()
+                AssistantHoldProtocol.STATE_RELEASED -> onHoldReleased()
+                AssistantHoldProtocol.STATE_CANCEL -> onHoldCancelled()
+            }
+        }
+    }
+
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val savedStateRegistry: SavedStateRegistry
         get() = savedStateRegistryController.savedStateRegistry
@@ -182,12 +218,23 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onCreate() {
         super.onCreate()
         activeService = this
+        runCatching {
+            registerReceiver(
+                holdKeyReceiver,
+                IntentFilter(AssistantHoldProtocol.ACTION),
+                Context.RECEIVER_EXPORTED,
+            )
+        }.onFailure { throwable ->
+            AndroidAgentLogger.warnThrottled("assistant_hold_receiver_failed") {
+                "长按按键回传接收器注册失败，按住说话不可用：${throwable.message.orEmpty()}"
+            }
+        }
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         // 模型侧历史在服务创建时恢复，保证第一句话就有上下文；
-        // 面板历史不在这里铺——唤醒是聆听态，等提交那一刻再展开。
+        // 面板历史不在这里铺——唤醒是待命态，等提交那一刻再展开。
         scope.launch {
             restoreConversationHistory()
         }
@@ -236,6 +283,13 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     override fun onDestroy() {
         entryGeneration++
         entryShownUptimeMs = 0L
+        runCatching { unregisterReceiver(holdKeyReceiver) }
+        holdCaptureJob?.cancel()
+        holdCaptureJob = null
+        holdJudgeJob?.cancel()
+        holdJudgeJob = null
+        holdJudging = false
+        holdCaptureActive = false
         EtaAssistantScreenContexts.release(entryScreenContext?.id)
         entryScreenContext = null
         cancelCurrentRun()
@@ -285,6 +339,14 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         hiddenForForegroundOperation = false
         handoffInProgress = false
         handoffExitRequested = false
+        // 先把历史铺进列表：用户点开箭头就能翻，但 historyOnly 让面板不会自己弹开。
+        scope.launch {
+            val generationAtLoad = generation
+            restoreUiMessages()
+            if (generationAtLoad == entryGeneration) {
+                uiState = uiState.copy(historyOnly = uiState.messages.isNotEmpty())
+            }
+        }
         presentEntry(generation)
     }
 
@@ -323,18 +385,18 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         // 文字模式先完成唤醒光效和输入栏显现，最后才交接焦点并请求键盘。
         if (!canRecord && (!entryEntranceComplete || !entryContentReady)) return
         entryInputPending = false
-        if (canRecord) {
-            startSpeech()
-        } else {
-            if (settings.recognitionEnabled) {
-                speechState = EtaSpeechState(errorRes = R.string.voice_audio_permission)
-            }
-            showKeyboard()
+        // 唤出即静默待命：不自动开麦，也不抢键盘。用户点麦克风才进语音，点输入栏才弹键盘。
+        if (canRecord) return
+        if (settings.recognitionEnabled) {
+            speechState = EtaSpeechState(errorRes = R.string.voice_audio_permission)
         }
+        showKeyboard()
     }
 
     private fun startSpeech(holdToTalk: Boolean = false) {
         if (activeRunId != null || speechSettings?.recognitionEnabled != true) return
+        // 输入框长按和尾部按钮长按都可能走到这里，已经在录就直接忽略，别重启一次录音。
+        if (speechState.active) return
         entryInputPending = false
         playback.stop()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -365,6 +427,82 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         speechInput.cancel()
         speechHeld = false
         speechState = EtaSpeechState()
+    }
+
+    /**
+     * 长按心跳。浮层往往晚于长按触发才起来，所以开麦这件事必须由心跳驱动：
+     * 收到第一拍就开，之后每一拍续命；心跳停了说明手已经松开。
+     */
+    private fun onHoldTick() {
+        if (!holdCaptureActive) {
+            if (activeRunId != null) return
+            if (speechSettings?.recognitionEnabled != true) {
+                AndroidAgentLogger.info("长按心跳：语音识别未启用，不开麦")
+                return
+            }
+            if (windowView == null) return
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                AndroidAgentLogger.info("长按心跳：缺少录音权限，不开麦")
+                return
+            }
+            holdCaptureActive = true
+            AndroidAgentLogger.info("长按心跳：开始录音")
+            // 先开麦再判定：等 200ms 才起麦会把用户真说话的开头吞掉。
+            // 这段音频在判定期内松手时直接 cancel()，深处还没发出任何字节。
+            holdJudging = true
+            holdJudgeJob?.cancel()
+            holdJudgeJob = scope.launch {
+                delay(ModuleConfig.HOLD_JUDGE_WINDOW_MS)
+                holdJudging = false
+                holdJudgeJob = null
+            }
+            startSpeech(holdToTalk = true)
+        }
+        armHoldReleaseTimeout()
+    }
+
+    /**
+     * 心跳超时兜底：广播可能因为进程重建或 hooks 重启丢失，
+     * 不能把麦克风一直挂在长按状态上。
+     */
+    private fun armHoldReleaseTimeout() {
+        holdCaptureJob?.cancel()
+        holdCaptureJob = scope.launch {
+            delay(AssistantHoldProtocol.HEARTBEAT_INTERVAL_MS * 3)
+            if (holdCaptureActive) {
+                holdCaptureActive = false
+                cancelSpeech()
+            }
+            holdCaptureJob = null
+        }
+    }
+
+    private fun onHoldReleased() {
+        holdCaptureJob?.cancel()
+        holdCaptureJob = null
+        holdJudgeJob?.cancel()
+        holdJudgeJob = null
+        if (!holdCaptureActive) return
+        holdCaptureActive = false
+        // 判定期内松手 = 只是想叫出来，不把这段录音当输入。
+        if (holdJudging) {
+            holdJudging = false
+            cancelSpeech()
+            return
+        }
+        if (!speechState.active) return
+        speechInput.finish()
+    }
+
+    private fun onHoldCancelled() {
+        holdCaptureJob?.cancel()
+        holdCaptureJob = null
+        holdJudgeJob?.cancel()
+        holdJudgeJob = null
+        holdJudging = false
+        if (!holdCaptureActive) return
+        holdCaptureActive = false
+        cancelSpeech()
     }
 
     private fun switchToKeyboard() {
@@ -644,10 +782,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         if (rows.isEmpty()) return
         // 和主聊天共用同一套投影：图片、引用来源、用量、工具摘要都还原，
         // 不在这里另写一份简化版，否则两边迟早显示不一致。
-        val restored = rows.mapNotNull { row ->
-            if (row.content.isBlank()) return@mapNotNull null
-            row.toAgentChatMessageUi()
-        }
+        val restored = rows.mapNotNull { row -> row.toAgentChatMessageUi() }
         if (restored.isEmpty()) return
         // 提交时本轮的用户消息已经先一步进了列表，这里把历史插到它前面，
         // 而不是整块替换——替换会把刚发出去的那句话吞掉。
@@ -673,6 +808,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val runId = activeRunId ?: return
         uiState = uiState.copy(
             phase = EtaVoicePhase.PROCESSING,
+            historyOnly = false,
             messages = uiState.messages + UserMessageUi(
                 id = "user-$runId",
                 content = normalized,

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -49,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -90,6 +93,11 @@ import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.semantics.Role
 
 internal enum class EtaVoicePhase {
     READY,
@@ -100,6 +108,11 @@ internal enum class EtaVoicePhase {
 internal data class EtaVoiceUiState(
     val messages: List<AgentChatMessageUi> = emptyList(),
     val phase: EtaVoicePhase = EtaVoicePhase.READY,
+    /**
+     * 列表里只有历史、本轮还没说话。
+     * 唤出时铺历史是为了让用户点开能翻记录，但铺完不能让面板自己弹开挡住屏幕。
+     */
+    val historyOnly: Boolean = false,
 )
 
 private val AssistantEnterEasing = CubicBezierEasing(0.20f, 0f, 0f, 1f)
@@ -178,19 +191,14 @@ internal fun EtaVoicePanel(
             launch {
                 entryAlpha.animateTo(
                     1f,
-                    tween(
-                        durationMillis = if (recognitionEnabled == false) 210 else 180,
-                        easing = FastOutSlowInEasing,
-                    ),
+                    tween(durationMillis = 120, easing = LinearOutSlowInEasing),
                 )
             }
             launch {
+                // 整块面板由下顶起，带一点过冲；匀速淡入加位移看着像模板动画。
                 entryProgress.animateTo(
                     1f,
-                    tween(
-                        durationMillis = if (recognitionEnabled == false) 250 else 210,
-                        easing = AssistantEnterEasing,
-                    ),
+                    spring(dampingRatio = 0.78f, stiffness = 380f),
                 )
             }
         }
@@ -375,6 +383,8 @@ private fun BoxScope.AssistantPanel(
     var handoffPullPx by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     var keepBottomAnchored by remember { mutableStateOf(true) }
+    /** 用户手动展开历史面板。有消息时面板本来就会开，这个开关只在待命态有意义。 */
+    var sheetPinnedOpen by remember { mutableStateOf(false) }
     // 满高时把手与状态栏之间的空间有限，需在扣除触摸 slop 后仍能完成过顶手势。
     val handoffThresholdPx = with(density) { 24.dp.toPx() }
     val dismissThresholdPx = with(density) { 92.dp.toPx() }
@@ -390,27 +400,46 @@ private fun BoxScope.AssistantPanel(
     val effectiveMinHeightPx = minOf(clampedBaseHeightPx, settledHeightPx)
         .coerceIn(minimumContentHeightPx, availableMaxHeightPx)
     val hasMessages = state.messages.isNotEmpty()
-    val targetHeightPx = if (hasMessages) {
+    // historyOnly 表示列表里只有上次留下的记录：这时面板不该自己弹开，等用户点开关。
+    val sheetOpen = (hasMessages && !state.historyOnly) || sheetPinnedOpen
+    // 待命态：没有本轮内容。有历史也算待命，否则建议条和开关都会被历史挤掉。
+    val idleVisible = !hasMessages || state.historyOnly
+    // 选区菜单会浮在建议条那一行，两者同时出现会叠字。
+    var editorMenuOpen by remember { mutableStateOf(false) }
+    val suggestionAlpha by animateFloatAsState(
+        targetValue = if (editorMenuOpen) 0f else 1f,
+        animationSpec = tween(140, easing = FastOutSlowInEasing),
+        label = "assistant_suggestion_alpha",
+    )
+    val targetHeightPx = if (sheetOpen) {
         if (settledHeightPx <= 0f) clampedBaseHeightPx
         else settledHeightPx.coerceIn(minimumContentHeightPx, availableMaxHeightPx)
     } else {
         0f
     }
     val sheetBackgroundAlpha = animateFloatAsState(
-        targetValue = if (hasMessages) 1f else 0f,
+        targetValue = if (sheetOpen) 1f else 0f,
         animationSpec = tween(durationMillis = 190, easing = LinearOutSlowInEasing),
         label = "assistant_sheet_background",
     )
     val messageRevealProgress = animateFloatAsState(
-        targetValue = if (hasMessages) 1f else 0f,
-        animationSpec = if (hasMessages) {
+        targetValue = if (sheetOpen) 1f else 0f,
+        animationSpec = if (sheetOpen) {
             tween(durationMillis = 210, delayMillis = 45, easing = AssistantEnterEasing)
         } else {
             tween(durationMillis = 110, easing = FastOutSlowInEasing)
         },
         label = "assistant_message_reveal",
     )
-    val visibleSheetHeightPx = if (hasMessages || sheetHeightPx > 0.5f) {
+    // 展开历史时停在最新一条：列表是「早在上、新在下」，打开就该看到最近的对话。
+    LaunchedEffect(sheetOpen, state.historyOnly, sheetPinnedOpen) {
+        if (sheetOpen && sheetPinnedOpen && state.messages.isNotEmpty()) {
+            // 等一帧，让面板高度先落定，否则列表还没量出可滚动范围。
+            withFrameNanos { }
+            listState.scrollToItem(state.messages.lastIndex)
+        }
+    }
+    val visibleSheetHeightPx = if (sheetOpen || sheetHeightPx > 0.5f) {
         sheetHeightPx.coerceIn(0f, availableMaxHeightPx)
     } else {
         0f
@@ -425,12 +454,14 @@ private fun BoxScope.AssistantPanel(
         0f
     }
 
-    LaunchedEffect(hasMessages, minimumContentHeightPx, maxContentHeightPx) {
-        if (hasMessages) {
-            settledHeightPx = if (settledHeightPx <= 0f) {
-                baseContentHeightPx.coerceIn(minimumContentHeightPx, maxContentHeightPx)
-            } else {
-                settledHeightPx.coerceIn(minimumContentHeightPx, maxContentHeightPx)
+    LaunchedEffect(sheetOpen, sheetPinnedOpen, minimumContentHeightPx, maxContentHeightPx) {
+        if (sheetOpen) {
+            settledHeightPx = when {
+                // 没有消息却手动展开：落一个中等高度，否则面板会贴成一条。
+                !hasMessages && sheetPinnedOpen -> mediumHeightPx
+                settledHeightPx <= 0f -> baseContentHeightPx
+                    .coerceIn(minimumContentHeightPx, maxContentHeightPx)
+                else -> settledHeightPx.coerceIn(minimumContentHeightPx, maxContentHeightPx)
             }
         } else {
             autoExpandSuppressed = false
@@ -605,7 +636,7 @@ private fun BoxScope.AssistantPanel(
     val messageRevealOffsetPx = with(density) { 14.dp.toPx() }
     val sheetCornerRadius = 32.dp
     val sheetShape = remember { AssistantSheetShape(topRadius = sheetCornerRadius, cornerWeight = 2.6f) }
-    val sheetSurfaceVisible = hasMessages || sheetBackgroundAlpha.value > 0.001f
+    val sheetSurfaceVisible = sheetOpen || sheetBackgroundAlpha.value > 0.001f
 
     Column(
         modifier = Modifier
@@ -737,38 +768,108 @@ private fun BoxScope.AssistantPanel(
                 }
             }
         }
-        EtaAssistantSuggestions(
-            onSuggestionClick = onSuggestionClick,
-            colors = colors,
-            visible = !hasMessages && !speech.hasFeedback,
+        // 唤出态：建议与输入条收进同一块面板。三块各自漂在壁纸上没有主次，也立不住。
+        val idleSurfaceAlpha by animateFloatAsState(
+            targetValue = if (idleVisible) 1f else 0f,
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            label = "assistant_idle_surface",
         )
-        AssistantComposer(
-            state = state,
-            input = input,
-            speech = speech,
-            speechLevel = speechLevel,
-            recognitionEnabled = recognitionEnabled,
-            inputFocusRequestKey = inputFocusRequestKey,
-            onInputFocus = onInputFocus,
-            onMicrophone = onMicrophone,
-            onCancelSpeech = onCancelSpeech,
-            onFinishSpeech = onFinishSpeech,
-            onOpenSpeechSettings = onOpenSpeechSettings,
-            onKeyboard = onKeyboard,
-            keyboardVisible = keyboardVisible,
-            colors = colors,
-            onInputEdited = onInputEdited,
-            onSubmit = onSubmit,
-            onStop = onStop,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    start = 18.dp,
-                    end = 18.dp,
-                    top = 2.dp,
-                    bottom = 14.dp,
-                ),
-        )
+                .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                .drawBehind {
+                    val alpha = idleSurfaceAlpha
+                    if (alpha <= 0.01f) return@drawBehind
+                    val radius = 30.dp.toPx()
+                    val corner = CornerRadius(radius)
+                    // 环境投影：从贴近边缘的一层向外扩散，让面板从壁纸上浮起来而不是贴在上面。
+                    val spread = 22.dp.toPx()
+                    val layers = 7
+                    val shadowBase = (if (colors.dark) 0.26f else 0.09f) * alpha
+                    for (i in 0 until layers) {
+                        val fraction = (i + 1f) / layers
+                        val grow = spread * fraction
+                        val layerAlpha = shadowBase * (1f - i / layers.toFloat()).let { it * it } * (2f / layers)
+                        if (layerAlpha <= 0.001f) continue
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = layerAlpha),
+                            topLeft = Offset(-grow, -grow * 0.55f + 2.dp.toPx()),
+                            size = Size(size.width + grow * 2f, size.height + grow * 2f),
+                            cornerRadius = CornerRadius(radius + grow),
+                        )
+                    }
+                    drawRoundRect(
+                        // 面板要透一点，纯实色会在壁纸上变成一块贴死的黑板。
+                        color = if (colors.dark) Color(0xFF14161C).copy(alpha = 0.82f * alpha)
+                        else Color(0xFFF4F5F8).copy(alpha = 0.90f * alpha),
+                        cornerRadius = corner,
+                    )
+                    // 顶缘高光：一块扁长的面板只有底色会显得是贴纸，需要一道实际的受光面。
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0f to colors.panelSpecular.copy(alpha = colors.panelSpecular.alpha * alpha),
+                            1f to Color.Transparent,
+                            startY = 0f,
+                            endY = minOf(size.height, 64.dp.toPx()),
+                        ),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                },
+        ) {
+            Column {
+                // 菜单浮在输入框上方，面板不跟着长高就会变成上贴下松。
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    EtaAssistantSuggestions(
+                        onSuggestionClick = onSuggestionClick,
+                        colors = colors,
+                        modifier = Modifier.padding(end = 54.dp),
+                        visible = idleVisible && !speech.hasFeedback,
+                        contentAlpha = suggestionAlpha,
+                    )
+                    // 面板开关：待命态下用户也能翻历史，不用等有消息才展开。
+                    if (idleVisible && !editorMenuOpen) {
+                        AssistantSheetToggle(
+                            expanded = sheetPinnedOpen,
+                            onToggle = { sheetPinnedOpen = !sheetPinnedOpen },
+                            colors = colors,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 18.dp),
+                        )
+                    }
+                }
+                AssistantComposer(
+                    onEditorMenuVisibilityChanged = { editorMenuOpen = it },
+                    state = state,
+                    input = input,
+                    speech = speech,
+                    speechLevel = speechLevel,
+                    recognitionEnabled = recognitionEnabled,
+                    inputFocusRequestKey = inputFocusRequestKey,
+                    onInputFocus = onInputFocus,
+                    onMicrophone = onMicrophone,
+                    onCancelSpeech = onCancelSpeech,
+                    onFinishSpeech = onFinishSpeech,
+                    onOpenSpeechSettings = onOpenSpeechSettings,
+                    onKeyboard = onKeyboard,
+                    keyboardVisible = keyboardVisible,
+                    colors = colors,
+                    onInputEdited = onInputEdited,
+                    onSubmit = onSubmit,
+                    onStop = onStop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 4.dp,
+                            bottom = 12.dp,
+                        ),
+                )
+            }
+        }
     }
 }
 
@@ -956,4 +1057,68 @@ private fun assistantBaseHeightPx(
     if (messages.isEmpty()) return 0f
     // 回复增量只改变列表内容，不重新估算浮窗高度，避免与跟底滚动互相追赶。
     return (304f * density).coerceAtMost(maxHeightPx)
+}
+
+/**
+ * 历史面板开关。
+ *
+ * 待命态下建议条右侧正好空着一块，放在那里既不挡内容也不用额外占一行；
+ * 箭头朝上是「打开历史」，展开后翻过来朝下表示「收起」。
+ */
+@Composable
+private fun AssistantSheetToggle(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    colors: EtaVoicePanelColors,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val press = rememberAssistantPressMotion()
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+        label = "assistant_sheet_toggle",
+    )
+    Box(
+        modifier = modifier
+            .size(32.dp)
+            .assistantPressMotion(press, enabled = true)
+            .assistantCapsule(
+                surfaceColor = Color.Transparent,
+                strokeColor = colors.chipStroke,
+                dark = colors.dark,
+                elevation = AssistantCapsuleElevation.InlineControl,
+                interactive = true,
+                interactionSource = interactionSource,
+                pressMotion = press,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onToggle,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(13.dp)
+                .graphicsLayer { rotationZ = rotation },
+        ) {
+            val path = Path().apply {
+                moveTo(size.width * 0.12f, size.height * 0.66f)
+                lineTo(size.width * 0.5f, size.height * 0.32f)
+                lineTo(size.width * 0.88f, size.height * 0.66f)
+            }
+            drawPath(
+                path = path,
+                color = colors.inputSecondary,
+                style = Stroke(
+                    width = 1.7.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
 }

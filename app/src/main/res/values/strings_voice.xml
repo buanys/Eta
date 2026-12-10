@@ -154,4 +154,8 @@
     <string name="voice_i18n_minimax_tts_auth_failed">MiniMax authentication failed. Check your API Key.</string>
     <string name="voice_i18n_minimax_tts_invalid_config">MiniMax cannot process the current text or voice. Check your configuration.</string>
     <string name="voice_i18n_minimax_tts_failed_code">MiniMax speech synthesis failed (%1$d)</string>
+    <string name="voice_editor_copy">Copy</string>
+    <string name="voice_editor_paste">Paste</string>
+    <string name="voice_editor_select_all">Select all</string>
+    <string name="voice_editor_clear">Clear</string>
 </resources>

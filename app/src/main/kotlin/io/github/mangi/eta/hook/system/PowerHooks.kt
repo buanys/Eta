@@ -12,7 +12,9 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Message
 import android.os.SystemClock
+import android.view.KeyEvent
 import io.github.mangi.eta.config.PowerAssistantTarget
+import io.github.mangi.eta.core.AssistantHoldProtocol
 import io.github.mangi.eta.config.Prefs
 import io.github.libxposed.api.XposedModule
 
@@ -38,7 +40,69 @@ internal object PowerHooks {
         return hooks.install {
             // 当前机型实测证明 OplusSpeechHandler 是必要路径，目标在热路径即时读取。
             hookOplusSpeechHandler(hooks, classLoader)
+            // 松手与音量取消只在按键分发层拿得到；长按消息只报「1 秒到了」。
+            hookKeyDispatch(hooks, classLoader)
         }
+    }
+
+    /**
+     * 挂物理键早期分发。一条 hook 同时服务三件事：
+     * 记录 POWER 按下时刻、把 POWER 松开报给浮层、在长按期间吞掉音量下键作为取消。
+     *
+     * 方法签名随 ROM 变化，这里按「第一个参数是 KeyEvent」挑选，不固定参数个数与返回类型。
+     */
+    private fun hookKeyDispatch(
+        hooks: HookRegistrar,
+        classLoader: ClassLoader
+    ) {
+        val logger = hooks.logger
+        val extClass = HookSupport.findClassOrNull(
+            classLoader,
+            ModuleConfig.PHONE_WINDOW_MANAGER_EXT_CLASS
+        )
+        val method = extClass?.let { clazz ->
+            HookSupport.findDeclaredMethods(clazz, makeAccessible = true) { candidate ->
+                candidate.name == ModuleConfig.KEY_INTERCEPT_METHOD &&
+                    candidate.parameterTypes.firstOrNull()?.name == KeyEvent::class.java.name
+            }.firstOrNull()
+        }
+        if (method == null) {
+            hooks.missing(
+                id = "system.power-hold-keys",
+                description = "${ModuleConfig.PHONE_WINDOW_MANAGER_EXT_CLASS}.${ModuleConfig.KEY_INTERCEPT_METHOD}",
+                detail = "未找到以 KeyEvent 为首参的按键分发方法"
+            )
+            return
+        }
+
+        hooks.intercept(
+            id = "system.power-hold-keys",
+            executable = method,
+            description = "PhoneWindowManagerExtImpl.${ModuleConfig.KEY_INTERCEPT_METHOD}"
+        ) { chain ->
+            val event = chain.getArg(0) as? KeyEvent ?: return@intercept chain.proceed()
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_POWER -> when (event.action) {
+                    KeyEvent.ACTION_DOWN -> KeyHoldRelay.onPowerDown(event)
+                    KeyEvent.ACTION_UP -> KeyHoldRelay.onPowerUp()
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (KeyHoldRelay.consumeVolumeCancel(event)) {
+                        logger.debug { "长按录音期间吞掉音量下键，已请求取消" }
+                        return@intercept swallowedResult(method.returnType)
+                    }
+                }
+            }
+            chain.proceed()
+        }
+    }
+
+    /** 吞掉事件时按方法返回类型给出「已处理」的值。 */
+    private fun swallowedResult(returnType: Class<*>): Any? = when (returnType) {
+        java.lang.Boolean.TYPE -> true
+        Integer.TYPE -> 0
+        java.lang.Long.TYPE -> 0L
+        else -> null
     }
 
     private fun hookOplusSpeechHandler(
@@ -258,6 +322,16 @@ internal object PowerHooks {
     ) {
         markLaunchSuccess(now)
         maybePerformAssistantHapticFeedback(logger, phoneWindowManager, source)
+        // 从这一刻起手还按着就归浮层管：松开报时长，期间音量下键算取消。
+        val context = HookSupport.getFieldValue(phoneWindowManager, "mContext") as? Context
+        if (context == null) {
+            logger.warnThrottled("${source}_arm_missing_context") {
+                "$source: 未取到 mContext，长按按住说话无法接力"
+            }
+            return
+        }
+        KeyHoldRelay.arm(context)
+        KeyHoldRelay.sendState(context, AssistantHoldProtocol.STATE_ARMED)
     }
 
     private fun maybePerformAssistantHapticFeedback(

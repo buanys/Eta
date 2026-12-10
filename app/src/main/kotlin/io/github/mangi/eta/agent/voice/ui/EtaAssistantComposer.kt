@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,6 +79,18 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import kotlinx.coroutines.withTimeoutOrNull
+import io.github.mangi.eta.core.AndroidAgentLogger
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.graphics.TransformOrigin
 
 private val ComposerModeEasing = CubicBezierEasing(0.20f, 0f, 0f, 1f)
 
@@ -100,6 +113,7 @@ internal fun AssistantComposer(
     onInputEdited: () -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit,
+    onEditorMenuVisibilityChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // 按住说话期间保持输入栏：切换布局会移除正被按住的按钮，松手事件随之丢失。
@@ -148,6 +162,7 @@ internal fun AssistantComposer(
                     onInputEdited = onInputEdited,
                     onSubmit = onSubmit,
                     onStop = onStop,
+                            onEditorMenuVisibilityChanged = onEditorMenuVisibilityChanged,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -172,6 +187,7 @@ private fun AssistantInputBar(
     onInputEdited: () -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit,
+    onEditorMenuVisibilityChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!speech.active && speech.hasFeedback) {
@@ -252,9 +268,85 @@ private fun AssistantInputBar(
         label = "assistant_trailing_tint",
     )
 
+    // 浮层是 TYPE_APPLICATION_OVERLAY，起不了系统 ActionMode，选区菜单只能自己画。
+    val appContext = LocalContext.current
+    val clipboard = remember(appContext) {
+        appContext.getSystemService(ClipboardManager::class.java)
+    }
+    var editorMenuVisible by remember { mutableStateOf(false) }
+    var clipboardHasText by remember { mutableStateOf(false) }
+    val showEditorMenu by rememberUpdatedState {
+        clipboardHasText = clipboard?.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.text
+            ?.isNotEmpty() == true
+        editorMenuVisible = true
+    }
+    LaunchedEffect(textFocused) {
+        if (!textFocused) editorMenuVisible = false
+    }
+    LaunchedEffect(speech.active) {
+        if (speech.active) editorMenuVisible = false
+    }
+    // 菜单会占住建议条那一行，必须让上面知道，否则两行文字叠在一起。
+    LaunchedEffect(editorMenuVisible) {
+        onEditorMenuVisibilityChanged(editorMenuVisible)
+    }
+    val editorMenuShowing by rememberUpdatedState(editorMenuVisible)
+    val hideEditorMenu by rememberUpdatedState { editorMenuVisible = false }
+
+    // 长按输入框说话。
+    // textFocused 放进 key 是安全的：它只会因为用户点输入框而变，录音过程中不会变，
+    // 所以不会像 inputEnabled 那样在开麦瞬间把等抬手的协程打断。
+    val inputHoldEnabled by rememberUpdatedState(inputEnabled && recognitionEnabled)
+    val currentMicrophone by rememberUpdatedState(onMicrophone)
+    val currentFinish by rememberUpdatedState(onFinishSpeech)
+    val currentCancel by rememberUpdatedState(onCancelSpeech)
+    Box(modifier = modifier) {
     Row(
-        modifier = modifier
+        modifier = Modifier
+            .fillMaxWidth()
             .heightIn(min = 50.dp)
+            // 双状态：按住输入框说话，点一下打字。
+            // 只在输入框还没拿到焦点时生效——已经聚焦说明用户在编辑文字，长按该是选词。
+            .pointerInput(textFocused) {
+                // 一条铁律：每个手势都要跟到抬手。中途 return 而把 DOWN 留队列里，
+                // awaitEachGesture 下一轮会拿到同一个 DOWN，主线程就此空转（实测会 ANR）。
+                val trailingZonePx = 56.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (textFocused) {
+                        // 已聚焦：长按弹自绘选区菜单，别拿去录音。
+                        val releasedInTime = withTimeoutOrNull(INPUT_HOLD_MS) {
+                            waitForUpOrCancellation(PointerEventPass.Initial)
+                        }
+                        if (releasedInTime == null) {
+                            showEditorMenu()
+                            waitForUpOrCancellation(PointerEventPass.Initial)
+                        } else if (editorMenuShowing) {
+                            // 菜单开着时再点一下就是收起，不用去够别的地方。
+                            hideEditorMenu()
+                        }
+                        return@awaitEachGesture
+                    }
+                    // 尾部按钮有自己的长按说话，按在它身上就别抢；但仍要把手势跟完。
+                    if (!inputHoldEnabled || down.position.x > size.width - trailingZonePx) {
+                        waitForUpOrCancellation(PointerEventPass.Initial)
+                        return@awaitEachGesture
+                    }
+                    val releasedInTime = withTimeoutOrNull(INPUT_HOLD_MS) {
+                        waitForUpOrCancellation(PointerEventPass.Initial)
+                    }
+                    if (releasedInTime != null) return@awaitEachGesture
+                    // 300ms 还没抬手：当成要说话。之后的抬手就是「说完」。
+                    currentMicrophone(true)
+                    val finished = waitForUpOrCancellation(PointerEventPass.Initial)
+                    if (finished != null) currentFinish() else currentCancel()
+                }
+            }
             .assistantCapsule(
                 surfaceColor = inputBackground,
                 strokeColor = colors.chipStroke,
@@ -280,6 +372,9 @@ private fun AssistantInputBar(
                 .padding(end = 8.dp, top = 9.dp, bottom = 9.dp)
                 .onFocusChanged {
                     if (it.isFocused && !textFocused) onInputFocus()
+                    if (it.isFocused != textFocused) {
+                        AndroidAgentLogger.info("输入框焦点 isFocused=${it.isFocused}")
+                    }
                     textFocused = it.isFocused
                 }
                 .focusRequester(focusRequester),
@@ -325,6 +420,124 @@ private fun AssistantInputBar(
             onHoldStart = { onMicrophone(true) },
             onHoldEnd = onFinishSpeech,
             onHoldCancel = onCancelSpeech,
+        )
+    }
+    AnimatedVisibility(
+        visible = editorMenuVisible,
+        enter = fadeIn(tween(durationMillis = 110, easing = LinearOutSlowInEasing)) +
+            scaleIn(
+                initialScale = 0.82f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+                transformOrigin = TransformOrigin(0f, 1f),
+            ),
+        exit = fadeOut(tween(durationMillis = 90, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.9f, animationSpec = tween(durationMillis = 90)),
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .offset(y = EDITOR_MENU_OFFSET),
+    ) {
+        val selection = input.selection
+        AssistantEditorMenu(
+            canCopy = !selection.collapsed,
+            canPaste = clipboardHasText,
+            canClear = input.text.isNotEmpty(),
+            onCopy = {
+                val start = minOf(selection.start, selection.end)
+                val end = maxOf(selection.start, selection.end)
+                if (end > start) {
+                    runCatching {
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText("Eta", input.text.substring(start, end)),
+                        )
+                    }
+                }
+                editorMenuVisible = false
+            },
+            onPaste = {
+                val pasted = clipboard?.primaryClip
+                    ?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.text?.toString()
+                if (!pasted.isNullOrEmpty()) {
+                    input.edit {
+                        replace(
+                            minOf(selection.start, selection.end),
+                            maxOf(selection.start, selection.end),
+                            pasted,
+                        )
+                    }
+                }
+                editorMenuVisible = false
+            },
+            onClear = {
+                input.edit { replace(0, length, "") }
+                editorMenuVisible = false
+            },
+            colors = colors,
+        )
+    }
+    }
+}
+
+/**
+ * 浮层内的选区菜单。系统 ActionMode 在 overlay 窗口里出不来，这里自己画一条胶囊，
+ * 位置固定在输入框上方，不跟随选区——跟随会让它在输入框边缘来回跳。
+ */
+@Composable
+private fun AssistantEditorMenu(
+    canCopy: Boolean,
+    canPaste: Boolean,
+    canClear: Boolean,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
+    onClear: () -> Unit,
+    colors: EtaVoicePanelColors,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(36.dp)
+            .assistantCapsule(
+                surfaceColor = colors.chipBackground,
+                strokeColor = colors.chipStroke,
+                dark = colors.dark,
+                elevation = AssistantCapsuleElevation.Chip,
+            )
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EditorMenuItem(R.string.voice_editor_copy, canCopy, onCopy, colors)
+        EditorMenuItem(R.string.voice_editor_paste, canPaste, onPaste, colors)
+        EditorMenuItem(R.string.voice_editor_clear, canClear, onClear, colors)
+    }
+}
+
+@Composable
+private fun EditorMenuItem(
+    labelRes: Int,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    colors: EtaVoicePanelColors,
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(labelRes),
+            color = if (enabled) colors.inputPrimary else colors.inputTertiary.copy(alpha = 0.45f),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }
@@ -632,3 +845,9 @@ private fun AssistantFloatingRoundButton(
         )
     }
 }
+
+/** 输入框按住多久算「要说话」而不是「想打字」。 */
+private const val INPUT_HOLD_MS = 300L
+
+/** 选区菜单浮在输入框上方的高度。 */
+private val EDITOR_MENU_OFFSET = (-44).dp
