@@ -1676,4 +1676,5 @@
     <string name="tool_plugin_validate_desc">檢查 manifest、權限宣告、JS 語法與執行時相容性</string>
     <string name="tool_plugin_stage_install">準備安裝外掛</string>
     <string name="tool_plugin_stage_install_desc">把外掛寫進待確認區，你點確認之後才真正裝上</string>
+    <string name="settings_plugins_summary">執行 JavaScript 外掛，擴展智能體能力</string>
 </resources>

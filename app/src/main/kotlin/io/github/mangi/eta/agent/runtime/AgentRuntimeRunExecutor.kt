@@ -60,6 +60,8 @@ import io.github.mangi.eta.agent.runtime.archive.recoveryProjection
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
+import io.github.mangi.eta.agent.plugin.tool.PluginRunSnapshot
+import io.github.mangi.eta.agent.plugin.tool.PluginToolExecutor
 
 /**
  * 单次 Runtime run 的阻塞执行器。
@@ -297,9 +299,21 @@ internal class AgentRuntimeRunExecutor(
                 targetBrowserSession = BrowserSessionRegistry.get(browserKey),
                 targetGuiControl = guiRun,
             )
+            // 插件工具只在普通对话回合挂上；插件自身声明的工具进目录，执行走第三路。
+            val pluginSnapshot = if (request.operation == AgentRuntimeWire.OP_CHAT) {
+                PluginRunSnapshot.load(appContext)
+            } else {
+                PluginRunSnapshot.EMPTY
+            }
+            val pluginExecutor = if (pluginSnapshot.tools.isEmpty()) {
+                null
+            } else {
+                PluginToolExecutor(appContext, pluginSnapshot)
+            }
             val routingExecutor = RoutingToolExecutor(
                 local = executor,
                 mcp = McpToolExecutor(mcpSnapshot),
+                plugin = pluginExecutor,
             )
             toolExecutor = routingExecutor
             toolsBinding = runController.register(routingExecutor::close)
@@ -356,6 +370,7 @@ internal class AgentRuntimeRunExecutor(
                     supportsHistoryTool(request.operation),
                 includeScheduledSelfRunTools = scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
+                pluginSnapshot = pluginSnapshot,
             )
             val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
                 if (scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools) {
@@ -738,12 +753,14 @@ internal class AgentRuntimeRunExecutor(
             includeScheduledManageTool: Boolean = false,
             includeScheduledSelfRunTools: Boolean = false,
             includeImageGenTool: Boolean = false,
+            pluginSnapshot: PluginRunSnapshot? = null,
         ): JSONArray = JSONArray(mcpTools.toString()).also { tools ->
             if (subagentAllowed) AgentSubagentToolCatalog.appendSchemas(tools)
             if (includeHistoryTool) tools.put(AgentConversationToolCatalog.schema())
             if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools)
             if (includeScheduledSelfRunTools) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
             if (includeImageGenTool) ImageGenToolCatalog.appendTo(tools)
+            pluginSnapshot?.appendModelTools(tools)
             if (includeCharacterMemoryTools) {
                 val temp = JSONArray().also(CharacterMemoryTools::appendSchemas)
                 for (index in 0 until temp.length()) {

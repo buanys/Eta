@@ -125,6 +125,7 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "terminal", "terminal_job", "terminal_daemon", "run_command" -> MiuixIcons.Symbol.Computer
     "subagent", "subagent_profile" -> MiuixIcons.Symbol.SharedMembers
     "read_file", "stat_file" -> MiuixIcons.Symbol.File
+    "update_task_list", "更新任务清单", "更新任務清單", "Update task list" -> MiuixIcons.Symbol.Notes
     "write_file", "edit_file" -> MiuixIcons.Symbol.Edit
     "list_directory", "glob_files", "grep_files" -> MiuixIcons.Symbol.Folder
     else -> when {

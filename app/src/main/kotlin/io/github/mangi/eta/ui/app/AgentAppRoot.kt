@@ -115,6 +115,11 @@ import io.github.mangi.eta.ui.screens.voice.SpeechOssScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechRecognitionScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechSettingsScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechSynthesisScreen
+import io.github.mangi.eta.ui.screens.plugins.AgentPluginsScreen
+import io.github.mangi.eta.ui.screens.plugins.PluginDetailScreen
+import io.github.mangi.eta.ui.screens.plugins.PluginPanelScreen
+import io.github.mangi.eta.ui.screens.settings.TraceScreen
+import io.github.mangi.eta.ui.screens.settings.UsageStatsScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -188,6 +193,7 @@ fun AgentAppRoot(
     val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
     val skills = appViewModel.skills
+    val plugins = appViewModel.plugins
     val memory = appViewModel.memory
     val permissionHealth = appViewModel.permissionHealth
     val configuration = LocalConfiguration.current
@@ -688,6 +694,82 @@ fun AgentAppRoot(
                                 }
                             },
                         )
+                    }
+                    entry<AppRoute.Plugins>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) { plugins.refresh() }
+                        AgentPluginsScreen(
+                            state = plugins.uiState,
+                            onBack = { popRoute() },
+                            onSearchQueryChange = plugins::updateSearchQuery,
+                            onInstallBuiltinConnector = plugins::installBuiltinConnector,
+                            onCreateCustomConnector = { name: String, loginUrl: String, description: String, desktopMode: Boolean, onCreated: (String) -> Unit ->
+                                plugins.createCustomWebConnector(name, loginUrl, description, desktopMode, onCreated)
+                            },
+                            onImportArchive = plugins::importArchive,
+                            onConfirmPending = plugins::confirmPendingInstall,
+                            onDismissPending = plugins::dismissPendingInstall,
+                            onTogglePlugin = plugins::togglePlugin,
+                            onOpenDetail = { pluginId: String -> pushRoute(AppRoute.PluginDetail(pluginId)) },
+                            onAskAiBuildPlugin = {
+                                popRoute()
+                                agentState.sendCurrentMessage("帮我做一个插件")
+                            },
+                            onDismissNotice = plugins::dismissNotice,
+                        )
+                    }
+                    entry<AppRoute.PluginDetail>(swipeDismiss = activeSwipeDismiss) { detail ->
+                        val pluginId = detail.pluginId
+                        val record = plugins.uiState.plugins.firstOrNull {
+                            it.manifest.id == pluginId
+                        }
+                        PluginDetailScreen(
+                            record = record,
+                            storageBytes = plugins.storageSizeBytes(pluginId),
+                            hasSavedTokenField = { key -> plugins.hasSavedTokenField(pluginId, key) },
+                            notice = plugins.uiState.notice,
+                            onDismissNotice = plugins::dismissNotice,
+                            onBack = { popRoute() },
+                            onToggleEnabled = { enabled -> plugins.togglePlugin(pluginId, enabled) },
+                            onToggleSurface = { surface, enabled ->
+                                plugins.toggleSurface(pluginId, surface, enabled)
+                            },
+                            onOpenPanel = { panelId ->
+                                pushRoute(AppRoute.PluginPanel(pluginId, panelId))
+                            },
+                            onSaveTokenFields = { values -> plugins.saveTokenAuth(pluginId, values) },
+                            onDisconnectAuth = { plugins.disconnectAuth(pluginId) },
+                            onAskAiFixPlugin = { target ->
+                                popRoute()
+                                agentState.sendCurrentMessage(
+                                    "插件 ${target.manifest.name} 报错了，帮我看看怎么修",
+                                )
+                            },
+                            onUninstall = {
+                                plugins.uninstallPlugin(pluginId)
+                                popRoute()
+                            },
+                        )
+                    }
+                    entry<AppRoute.PluginPanel>(swipeDismiss = activeSwipeDismiss) { panel ->
+                        val pluginId = panel.pluginId
+                        LaunchedEffect(pluginId, panel.panelId) {
+                            plugins.openPanel(pluginId, panel.panelId)
+                        }
+                        PluginPanelScreen(
+                            state = plugins.panelState,
+                            pluginDir = plugins.pluginDir(pluginId),
+                            onBack = { popRoute() },
+                            onRefresh = { plugins.openPanel(pluginId, panel.panelId) },
+                            onAction = { actionId, value ->
+                                plugins.dispatchPanelAction(actionId, value)
+                            },
+                        )
+                    }
+                    entry<AppRoute.Trace>(swipeDismiss = activeSwipeDismiss) {
+                        TraceScreen(onBack = { popRoute() })
+                    }
+                    entry<AppRoute.UsageStats>(swipeDismiss = activeSwipeDismiss) {
+                        UsageStatsScreen(onBack = { popRoute() })
                     }
                     entry<AppRoute.Characters>(swipeDismiss = activeSwipeDismiss) {
                         LaunchedEffect(Unit) {

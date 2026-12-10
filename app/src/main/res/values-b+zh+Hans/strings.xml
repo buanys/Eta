@@ -1779,4 +1779,5 @@
     <string name="tool_plugin_validate_desc">检查 manifest、权限声明、JS 语法和运行时兼容性</string>
     <string name="tool_plugin_stage_install">准备安装插件</string>
     <string name="tool_plugin_stage_install_desc">把插件写进待确认区，你点确认之后才真正装上</string>
+    <string name="settings_plugins_summary">运行 JavaScript 插件，扩展智能体能力</string>
 </resources>

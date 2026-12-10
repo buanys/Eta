@@ -1805,4 +1805,5 @@
     <string name="tool_plugin_validate_desc">Check the manifest, permission declarations, JS syntax and runtime compatibility</string>
     <string name="tool_plugin_stage_install">Stage plugin install</string>
     <string name="tool_plugin_stage_install_desc">Write the plugin into the pending area; it installs only after you tap confirm</string>
+    <string name="settings_plugins_summary">Run JavaScript plugins to extend agent abilities</string>
 </resources>

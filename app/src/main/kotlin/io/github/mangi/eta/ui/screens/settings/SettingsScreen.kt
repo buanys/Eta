@@ -471,6 +471,11 @@ private fun SettingsPageContent(
                     title = stringResource(R.string.route_scheduled_tasks),
                     onClick = { onNavigate(AppRoute.ScheduledTasks) },
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.route_plugins),
+                    summary = stringResource(R.string.settings_plugins_summary),
+                    onClick = { onNavigate(AppRoute.Plugins) },
+                )
             }
         }
 
