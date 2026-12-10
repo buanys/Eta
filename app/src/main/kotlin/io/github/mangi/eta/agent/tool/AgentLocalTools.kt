@@ -32,9 +32,7 @@ import io.github.mangi.eta.agent.terminal.DetachedTaskSupervisor
 import io.github.mangi.eta.agent.terminal.RootShellTerminalController
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
-import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
-import io.github.mangi.eta.agent.terminal.terminalEnvironment
 import io.github.mangi.eta.agent.tool.chat.AgentImageTools
 import io.github.mangi.eta.agent.tool.device.ActiveDisplayUnavailableException
 import io.github.mangi.eta.agent.tool.device.AgentStructuredDeviceTools
@@ -63,7 +61,6 @@ import io.github.mangi.eta.data.repository.MemoryRepository
 import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
-import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -125,6 +122,8 @@ internal class AgentLocalTools(
     private val guiControl: GuiControlCoordinator.RunControl? = null,
     private val imageBudgetProvider: () -> ModelImageBudget = { ModelImageBudget.DEFAULT },
     browserSession: AgentBrowserSession? = null,
+    browserSessionProvider: (() -> AgentBrowserSession)? = null,
+    terminalExecutionContextOverride: TerminalExecutionContext? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -132,7 +131,9 @@ internal class AgentLocalTools(
     @Volatile
     private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
 
-    private val browserSessionRef = lazy { browserSession ?: AgentBrowserSession() }
+    private val browserSessionRef = lazy {
+        browserSessionProvider?.invoke() ?: browserSession ?: AgentBrowserSession()
+    }
     private val deviceController = RootShellDeviceController(logger, screenshotExcludedPackages, rootAvailable)
     private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
     private val structuredDeviceTools = AgentStructuredDeviceTools(
@@ -148,13 +149,7 @@ internal class AgentLocalTools(
         localNetworkAccess = { LocalNetworkPermission.accessState(context).name.lowercase(Locale.ROOT) },
         runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(context) } },
     )
-    val terminalExecutionContext = LinuxEnvironmentSettingsRepository.current(context).terminalEnvironment.let { environment ->
-        TerminalExecutionContext(
-            linuxEnvironment = environment,
-            linuxRootfsPath = LinuxEnvironmentPaths.rootfsDir(context, checkNotNull(environment.linuxDistribution)).absolutePath,
-            sharedMounts = SharedFolderMounts.current(),
-        )
-    }
+    val terminalExecutionContext = terminalExecutionContextOverride ?: TerminalExecutionContext.capture(context)
     private val terminalController = RootShellTerminalController(
         logger = logger,
         rootAvailable = rootAvailable,

@@ -27,11 +27,13 @@ import androidx.room.migration.Migration
         UserPersonaEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
+        ProjectEntity::class,
+        SubagentSessionEntity::class,
         UsageEventEntity::class,
         TraceSpanEntity::class,
         TraceGoldenPathEntity::class,
     ],
-version = 35,
+    version = 37,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -42,6 +44,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun mcpServerDao(): McpServerDao
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun projectDao(): ProjectDao
+    abstract fun subagentSessionDao(): SubagentSessionDao
     abstract fun usageEventDao(): UsageEventDao
     abstract fun traceDao(): TraceDao
 
@@ -86,10 +90,18 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_32_33,
                         MIGRATION_33_34,
                         MIGRATION_34_35,
+                        MIGRATION_35_36,
+                        MIGRATION_36_37,
                     )
                     .addCallback(object : Callback() {
-                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
-                        override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            createTextChunkCleanup(db)
+                            createSubagentCleanup(db)
+                        }
+                        override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            createTextChunkCleanup(db)
+                            createSubagentCleanup(db)
+                        }
                     })
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
@@ -231,7 +243,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
-        // v31：上游新增，持久化回答的参考来源列表
         internal val MIGRATION_30_31 = Migration(30, 31) { database ->
             database.execSQL(
                 "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
@@ -239,6 +250,110 @@ internal abstract class EtaDatabase : RoomDatabase() {
         }
 
         internal val MIGRATION_31_32 = Migration(31, 32) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS projects (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, " +
+                    "instructions TEXT NOT NULL, " +
+                    "working_dir_kind TEXT NOT NULL DEFAULT 'none', " +
+                    "working_dir_path TEXT, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            database.execSQL("ALTER TABLE conversations ADD COLUMN project_id TEXT")
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)"
+            )
+        }
+
+        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN api_protocol_override TEXT")
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN base_url_override TEXT")
+        }
+
+        internal val MIGRATION_33_34 = Migration(33, 34) { database ->
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER")
+        }
+
+        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
+        }
+
+        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
+                    "id TEXT NOT NULL, " +
+                    "session_scope_key TEXT NOT NULL, " +
+                    "subagent_id TEXT NOT NULL, " +
+                    "conversation_id TEXT, " +
+                    "parent_tool_call_id TEXT NOT NULL, " +
+                    "description TEXT NOT NULL, " +
+                    "prompt TEXT NOT NULL, " +
+                    "readonly_mode INTEGER NOT NULL, " +
+                    "forked_context INTEGER NOT NULL, " +
+                    "model_id TEXT NOT NULL, " +
+                    "model_display_name TEXT NOT NULL, " +
+                    "status TEXT NOT NULL, " +
+                    "stop_reason TEXT NOT NULL, " +
+                    "transcript_json TEXT NOT NULL, " +
+                    "steps_json TEXT NOT NULL, " +
+                    "output_text TEXT NOT NULL, " +
+                    "error_text TEXT, " +
+                    "usage_json TEXT NOT NULL, " +
+                    "total_tool_steps INTEGER NOT NULL, " +
+                    "has_sensitive_reads INTEGER NOT NULL, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL, " +
+                    "PRIMARY KEY(id))"
+            )
+            database.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_subagent_sessions_session_scope_key_subagent_id " +
+                    "ON subagent_sessions(session_scope_key, subagent_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_conversation_id " +
+                    "ON subagent_sessions(conversation_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_updated_at " +
+                    "ON subagent_sessions(updated_at)"
+            )
+            createTextChunkCleanup(database)
+            createSubagentCleanup(database)
+        }
+
+        /**
+         * 合并上游后的收口迁移。
+         *
+         * 两条版本链各自占到 v36，缺的正是对方那半张图：本地链在旧 v32/v33 建过
+         * usage_events 与 trace_*，上游链在 v32–v36 建了 projects、conversations 的
+         * project_id 与 provider_models 的新列。所以这里按"缺什么补什么"一次补齐：
+         * 建表建索引全部幂等，加列先查 PRAGMA 再补，已有数据的库一行都不会被动。
+         */
+        internal val MIGRATION_36_37 = Migration(36, 37) { database ->
+            // 上游 v31→32：项目表与对话的项目归属
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS projects (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, " +
+                    "instructions TEXT NOT NULL, " +
+                    "working_dir_kind TEXT NOT NULL DEFAULT 'none', " +
+                    "working_dir_path TEXT, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            database.addColumnIfMissing("conversations", "project_id", "TEXT")
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)"
+            )
+
+            // 上游 v32→33 / v33→34 / v34→35：provider_models 的协议与推理覆盖列
+            database.addColumnIfMissing("provider_models", "api_protocol_override", "TEXT")
+            database.addColumnIfMissing("provider_models", "base_url_override", "TEXT")
+            database.addColumnIfMissing("provider_models", "max_output_tokens", "INTEGER")
+            database.addColumnIfMissing("provider_models", "reasoning_field", "TEXT")
+
+            // 本地旧 v31/v32：用量与轨迹三张表
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS usage_events (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
@@ -259,31 +374,13 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
             database.execSQL("CREATE INDEX IF NOT EXISTS index_usage_events_time_ms ON usage_events (time_ms)")
             database.execSQL("CREATE INDEX IF NOT EXISTS index_usage_events_model_id ON usage_events (model_id)")
-            database.execSQL("CREATE INDEX IF NOT EXISTS index_usage_events_conversation_id ON usage_events (conversation_id)")
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_usage_events_conversation_id ON usage_events (conversation_id)"
+            )
             database.execSQL(
                 "CREATE UNIQUE INDEX IF NOT EXISTS index_usage_events_message_id_request_kind " +
                     "ON usage_events (message_id, request_kind)"
             )
-        }
-
-        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
-            // 合并上游后版本号重排：sources_json 属于新的 v31，已经停在旧 v32
-            // （usage_events 在 v31、trace 在 v32）的库不会补到这一列，这里补偿一次。
-            val hasSourcesColumn = database.query("PRAGMA table_info(conversation_messages)").use { cursor ->
-                var found = false
-                while (cursor.moveToNext()) {
-                    if (cursor.getString(1) == "sources_json") {
-                        found = true
-                        break
-                    }
-                }
-                found
-            }
-            if (!hasSourcesColumn) {
-                database.execSQL(
-                    "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
-                )
-            }
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS trace_spans (" +
                     "span_id TEXT NOT NULL PRIMARY KEY, " +
@@ -297,7 +394,9 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     "attributes_json TEXT NOT NULL)"
             )
             database.execSQL("CREATE INDEX IF NOT EXISTS index_trace_spans_trace_id ON trace_spans (trace_id)")
-            database.execSQL("CREATE INDEX IF NOT EXISTS index_trace_spans_started_at_ms ON trace_spans (started_at_ms)")
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_trace_spans_started_at_ms ON trace_spans (started_at_ms)"
+            )
             database.execSQL("CREATE INDEX IF NOT EXISTS index_trace_spans_feature ON trace_spans (feature)")
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS trace_golden_paths (" +
@@ -307,26 +406,52 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
-        // v34：记忆条目化曾计划放在主库，后来改到独立的 memory.db
-        // （主库换 SQLite driver 会要求重写全部历史迁移，代价太大）。
-        // 这里保留版本步进，实际建表见 MemoryDatabase。
-        internal val MIGRATION_33_34 = Migration(33, 34) { _ -> }
-
-        // v35：清理 v34 可能残留的记忆表，记忆已迁到 memory.db。
-        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
-            database.execSQL("DROP TABLE IF EXISTS memory_fts")
-            database.execSQL("DROP TABLE IF EXISTS memory_audit")
-            database.execSQL("DROP TABLE IF EXISTS memory_entries")
+        /** SQLite 的 ADD COLUMN 没有 IF NOT EXISTS，只能查一遍表结构自己判断。 */
+        private fun androidx.sqlite.db.SupportSQLiteDatabase.addColumnIfMissing(
+            table: String,
+            column: String,
+            type: String,
+        ) {
+            if (!hasTable(this, table)) return
+            val exists = query("PRAGMA table_info($table)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                var found = false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameIndex) == column) {
+                        found = true
+                        break
+                    }
+                }
+                found
+            }
+            if (!exists) execSQL("ALTER TABLE $table ADD COLUMN $column $type")
         }
+
+        private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+            if (!hasTable(database, "subagent_sessions")) return
+            database.execSQL(
+                "CREATE TRIGGER IF NOT EXISTS conversations_subagent_cleanup AFTER DELETE ON conversations " +
+                    "BEGIN DELETE FROM subagent_sessions WHERE conversation_id = OLD.id OR session_scope_key = OLD.id; END"
+            )
+        }
+
+        private fun hasTable(database: androidx.sqlite.db.SupportSQLiteDatabase, name: String): Boolean =
+            database.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                arrayOf(name),
+            ).use { it.moveToFirst() }
 
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
             mapOf("runtime_results" to "run_id", "runtime_archive_runs" to "archive_run_id",
                 "runtime_inflight_runs" to "run_id", "conversation_context_checkpoints" to "conversation_id",
                 "conversation_messages" to "id", "conversations" to "id",
                 "mcp_servers" to "id")
-                .plus(if (database.version >= 21 || database.query(
-                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'roleplay_characters'"
-                ).use { it.moveToFirst() }) mapOf("roleplay_characters" to "id", "roleplay_user_persona" to "id") else emptyMap())
+                .plus(if (database.version >= 21 || hasTable(database, "roleplay_characters")) {
+                    mapOf("roleplay_characters" to "id", "roleplay_user_persona" to "id")
+                } else emptyMap())
+                .plus(if (database.version >= 36 || hasTable(database, "subagent_sessions")) {
+                    mapOf("subagent_sessions" to "id")
+                } else emptyMap())
                 .forEach { (table, key) ->
                     database.execSQL("CREATE TRIGGER IF NOT EXISTS ${table}_text_cleanup AFTER DELETE ON $table " +
                         "BEGIN DELETE FROM agent_text_chunks WHERE owner_table = '$table' AND owner_id = OLD.$key; END")

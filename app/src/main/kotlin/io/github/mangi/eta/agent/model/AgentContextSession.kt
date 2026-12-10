@@ -1,38 +1,42 @@
 package io.github.mangi.eta.agent.model
 
-import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import org.json.JSONArray
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 
 /** 管理可替换的模型上下文；持久快照先提交，运行 transcript 始终追加。 */
 internal class AgentContextSession(
-    private val config: AgentContextConfig,
+    private val config: AgentModelClient.ModelConfig,
+    private val messages: MutableList<AgentMessage>,
+    private val systemCount: Int,
+    private val operationId: String,
+    private val provider: AgentProviderClient,
+    private val runController: AgentRunController,
+    private val sensitiveIds: () -> Set<String>,
+    private val onEvent: (AgentEvent) -> Unit,
+    private val onContextSnapshot: (AgentContextSnapshot) -> Unit,
+    private val transcriptSize: () -> Int = { 0 },
+    private val roleplay: Boolean = false,
+    private val mainToolsProvider: () -> List<AgentToolDefinition> = ::emptyList,
+    private val mainSessionId: String = operationId,
+    private val messageProjector: ((List<AgentMessage>) -> List<AgentMessage>)? = null,
+    private val enableCacheReuse: Boolean = false,
+    private val subagentsDigestProvider: (() -> String)? = null,
 ) {
-    private val messages = config.messages
-    private val systemCount = config.systemCount
-    private val operationId = config.operationId
-    private val provider = config.provider
-    private val runController = config.runController
-    private val sensitiveIds = config.sensitiveIds
-    private val onEvent = config.onEvent
-    private val onContextSnapshot = config.onContextSnapshot
-    private val transcriptSize = config.transcriptSize
-    private val roleplay = config.roleplay
-    private val mainToolsProvider = config.mainToolsProvider
-    private val mainSessionId = config.mainSessionId
-    private val messageProjector = config.messageProjector
-    private val enableCacheReuse = config.enableCacheReuse
-
-    private val contextWindow: Int = resolveWindow(config.modelConfig.knownContextWindow)
+    private val contextWindow = config.knownContextWindow
     private var inputTokens: Int? = null
     private var compacted = false
     private var consumedSupplementCount = 0
-    private var consumedUserTurns = (systemCount until messages.length()).sumOf {
-        val message = messages.getJSONObject(it)
-        message.optInt("_eta_compacted_users") + if (message.optString("role") == "user") 1 else 0
+    private var consumedUserTurns = (systemCount until messages.size).sumOf { index ->
+        when (val message = messages[index]) {
+            is AgentMessage.User -> 1
+            is AgentMessage.Assistant -> message.summaryMeta?.compactedUserTurns ?: 0
+            is AgentMessage.System,
+            is AgentMessage.ToolResult,
+            -> 0
+        }
     }
     private var committedSnapshot: AgentContextSnapshot? = null
 
@@ -47,7 +51,7 @@ internal class AgentContextSession(
         consumedSupplementCount++
     }
 
-    private fun publishSnapshot(candidate: JSONArray = messages) {
+    private fun publishSnapshot(candidate: List<AgentMessage> = messages) {
         if (!compacted) return
         val snapshot = createSnapshot(candidate)
         snapshot.encode()
@@ -55,7 +59,7 @@ internal class AgentContextSession(
         committedSnapshot = snapshot
     }
 
-    private fun createSnapshot(candidate: JSONArray): AgentContextSnapshot {
+    private fun createSnapshot(candidate: List<AgentMessage>): AgentContextSnapshot {
         val history = durableHistory(candidate)
         return AgentContextSnapshot(
             operationId = operationId,
@@ -67,22 +71,6 @@ internal class AgentContextSession(
         )
     }
 
-    /**
-     * 微压缩：本地替换已消费的大型工具结果，不发请求。
-     *
-     * 必须在 [compact] 之前调用——先做便宜的本地清理，再决定是否付摘要的代价。
-     * 不做快照：微压缩不改变持久语义，checkpoint 保留原文更安全。
-     */
-    fun prune(): AgentMicroCompactor.Result {
-        val outcome = AgentMicroCompactor.prune(messages, systemCount, inputTokens, contextWindow)
-        if (outcome.changed) {
-            // 微压缩改变了实际发送的内容：把抖动值扣到回收后的水平，
-            // 否则紧随其后的 compact() 会拿压缩前的旧值提前触发完整压缩。
-            inputTokens = inputTokens?.let { (it - outcome.reclaimedTokens).coerceAtLeast(0) }
-        }
-        return outcome
-    }
-
     fun compact(force: Boolean = false, final: Boolean = false) {
         val before = inputTokens
         if (SignedToolContext.hasPendingResponse(messages)) {
@@ -91,7 +79,7 @@ internal class AgentContextSession(
             }
             return
         }
-        if (!force && (!config.modelConfig.autoCompactionEnabled || before == null ||
+        if (!force && (!config.autoCompactionEnabled || contextWindow == null || before == null ||
                 before < contextWindow * TRIGGER_RATIO)
         ) {
             try {
@@ -100,8 +88,14 @@ internal class AgentContextSession(
                 runController.throwIfCancelled()
                 if (!final) throw failure
                 committedSnapshot = createSnapshot(messages)
-                onEvent(AgentEvent.ContextCompaction(operationId, "failed", before,
-                    reasonCode = "CONTEXT_CHECKPOINT_FAILED"))
+                onEvent(
+                    AgentEvent.ContextCompaction(
+                        operationId,
+                        "failed",
+                        before,
+                        reasonCode = "CONTEXT_CHECKPOINT_FAILED",
+                    ),
+                )
             }
             return
         }
@@ -109,7 +103,7 @@ internal class AgentContextSession(
         onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_STARTED, before))
         try {
             val outcome = AgentContextCompactor(
-                config = config.modelConfig,
+                config = config,
                 provider = provider,
                 controller = runController,
                 roleplay = roleplay,
@@ -117,8 +111,11 @@ internal class AgentContextSession(
                 mainSessionId = mainSessionId,
                 messageProjector = messageProjector,
                 enableCacheReuse = enableCacheReuse,
+                subagentsDigestProvider = subagentsDigestProvider,
             ).compactWithOutcome(
-                messages, systemCount, sensitiveIds(),
+                messages,
+                systemCount,
+                sensitiveIds(),
             )
             val candidate = outcome.messages
             runController.throwIfCancelled()
@@ -130,8 +127,8 @@ internal class AgentContextSession(
                 compacted = wasCompacted
                 throw failure
             }
-            while (messages.length() > 0) messages.remove(messages.length() - 1)
-            for (index in 0 until candidate.length()) messages.put(candidate.getJSONObject(index))
+            messages.clear()
+            messages.addAll(candidate)
             inputTokens = null
             onEvent(
                 AgentEvent.ContextCompaction(
@@ -144,32 +141,27 @@ internal class AgentContextSession(
             )
         } catch (failure: Exception) {
             runController.throwIfCancelled()
-            onEvent(AgentEvent.ContextCompaction(operation, "failed", before,
-                reasonCode = (failure as? AgentModelFailure)?.code ?: "CONTEXT_SUMMARY_FAILED"))
+            onEvent(
+                AgentEvent.ContextCompaction(
+                    operation,
+                    "failed",
+                    before,
+                    reasonCode = (failure as? AgentModelFailure)?.code ?: "CONTEXT_SUMMARY_FAILED",
+                ),
+            )
             if (!final) throw failure
             // 已完成的回答仍成功交付；完整快照随终态 outbox 保存，不依赖先前检查点写入成功。
             committedSnapshot = createSnapshot(messages)
         }
     }
 
-    private fun durableHistory(source: JSONArray): List<AgentModelClient.ConversationMessage> {
-        val durable = JSONArray()
-        for (index in systemCount until source.length()) {
-            val message = source.getJSONObject(index)
-            if (!message.optBoolean("_eta_observation")) durable.put(message)
-        }
+    private fun durableHistory(source: List<AgentMessage>): List<AgentModelClient.ConversationMessage> {
+        val durable = source.subList(systemCount, source.size)
+            .filterNot { it is AgentMessage.User && it.isTransientObservation }
         return AgentConversationCodec.transcript(durable, 0, sensitiveIds())
     }
 
     private companion object {
         const val TRIGGER_RATIO = 0.85
-        const val FALLBACK_CONTEXT_WINDOW = 128_000
-        const val MIN_CONTEXT_WINDOW = 8_000
-
-        /** 窗口缺失或明显失真时按下限兜底：配置错误不允许等于"永不压缩"。 */
-        fun resolveWindow(configured: Int?): Int = when {
-            configured == null || configured < MIN_CONTEXT_WINDOW -> FALLBACK_CONTEXT_WINDOW
-            else -> configured
-        }
     }
 }

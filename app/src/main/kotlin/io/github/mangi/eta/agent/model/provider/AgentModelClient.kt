@@ -3,15 +3,11 @@ package io.github.mangi.eta.agent.model.provider
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.core.trace.TraceFeature
-import io.github.mangi.eta.core.trace.TraceSpanName
-import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
@@ -33,15 +29,17 @@ import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
-import io.github.mangi.eta.agent.model.PersonaContextProjection
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentLoop
+import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentPromptBuilder
 import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
+import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
-import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
+import io.github.mangi.eta.agent.model.format.CitationSource
+import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 
 internal object AgentModelClient {
     private val json = Json {
@@ -56,12 +54,13 @@ internal object AgentModelClient {
             runCatching {
                 json.decodeFromString<ModelConfig>(runtimeJson)
             }.getOrNull()?.let { runtime ->
-                val thinkingAllowed = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED)
-                val effort = if (thinkingAllowed) {
-                    runtime.effectiveReasoningEffort
-                } else {
-                    ReasoningEffort.OFF
-                }
+                val requestedEffort = Prefs.defaultReasoningEffort()
+                val effort = runtime.reasoningCapabilities?.normalize(requestedEffort)
+                    ?: if (requestedEffort == ReasoningEffort.OFF) {
+                        ReasoningEffort.OFF
+                    } else {
+                        runtime.effectiveReasoningEffort
+                    }
                 return runtime.copy(
                     terminalTools = Prefs.isEnabled(Prefs.Keys.AGENT_TERMINAL_TOOLS),
                     browserTools = Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS),
@@ -77,6 +76,7 @@ internal object AgentModelClient {
                 )
             }
         }
+        val defaultEffort = Prefs.defaultReasoningEffort()
         return ModelConfig(
             providerId = "builtin-openai",
             providerName = "OpenAI",
@@ -100,10 +100,8 @@ internal object AgentModelClient {
                 Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS),
             deviceSensitiveActionTools =
                 Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS),
-            thinkingEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED),
-            reasoningEffort = ReasoningEffort.fromLegacy(
-                Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED)
-            ),
+            thinkingEnabled = defaultEffort.enablesReasoning,
+            reasoningEffort = defaultEffort,
         )
     }
 
@@ -117,7 +115,6 @@ internal object AgentModelClient {
         runController: AgentRunController = AgentRunController(),
         skillContext: SkillContext = SkillContext.EMPTY,
         memoryContext: AgentMemoryContext = AgentMemoryContext.DISABLED,
-        runtimeMemory: String = "",
         additionalTools: JSONArray = JSONArray(),
         executionContext: TerminalExecutionContext? = null,
         capabilitiesProvider: () -> AgentToolCapabilities = { AgentToolCapabilities(rootAvailable = false) },
@@ -129,68 +126,48 @@ internal object AgentModelClient {
         roleplayContext: RoleplayRunContext? = null,
         rewriteReply: Boolean = false,
         assistantScreenContext: String = "",
-        personaContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
+        maxRounds: Int? = null,
+        repeatToolBreakerEnabled: Boolean = false,
+        subagentsDigestProvider: (() -> String)? = null,
+        onForkHistoryProviderReady: ((() -> List<ConversationMessage>) -> Unit)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
-        traceId: String = "",
-        runProfile: AgentRunProfile = AgentRunProfile.CHAT,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
-        val modelTraceId = traceId.ifBlank { operationId }
-        val modelSpan = startTraceSpan(
-            name = TraceSpanName.MODEL_REQUEST,
-            feature = TraceFeature.CHAT,
-            traceId = modelTraceId,
-            attributes = mapOf("model" to config.model),
-        )
         config.validate()
         val initialCapabilities = capabilitiesProvider()
-        // 组装上下文属于这次模型请求，必须挂在同一条 trace 上：
-        // 否则它自己生成 traceId，轨迹列表里就会多出一条只有"组装上下文"的孤立运行。
-        val contextSpan = startTraceSpan(
-            name = TraceSpanName.CONTEXT_BUILD,
-            feature = TraceFeature.CHAT,
-            traceId = modelTraceId,
-            parentSpanId = modelSpan.spanId,
-        )
-        val messages = try {
-            AgentPromptBuilder.buildInitialMessages(
-                config,
-                prompt,
-                images,
-                history,
-                skillContext,
-                memoryContext,
-                rootAvailable = initialCapabilities.rootAvailable,
-                roleplayContext = roleplayContext,
-                executionContext = executionContext,
-                extraSystemContext = extraSystemContext,
-                runtimeMemory = runtimeMemory,
-            ).also { built ->
-                contextSpan.finish(extra = mapOf("messages" to built.length().toString()))
-            }
-        } catch (failure: Throwable) {
-            contextSpan.fail(failure.javaClass.simpleName)
-            throw failure
-        }
+        val messages = AgentPromptBuilder.buildInitialMessages(
+            config,
+            prompt,
+            images,
+            history,
+            skillContext,
+            memoryContext,
+            rootAvailable = initialCapabilities.rootAvailable,
+            roleplayContext = roleplayContext,
+            executionContext = executionContext,
+            extraSystemContext = extraSystemContext,
+        ).toMutableList()
         if (rewriteReply) {
-            messages.put(messages.length() - 1, AgentConversationCodec.userTextMessage(
+            messages[messages.lastIndex] = AgentMessage.userText(
                 "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
                     "这不是重新执行任务；不得调用任何工具、重读设备、更新记忆或编造缺失证据。只输出替代正文。\n" +
                     "<reply_to_rewrite>\n$prompt\n</reply_to_rewrite>",
-            ))
+            )
         } else if (!compactOnly) {
-            messages.getJSONObject(messages.length() - 1).put("_eta_message_id", initialUserMessageId)
-            AssistantScreenContextProjection.attach(messages.getJSONObject(messages.length() - 1), assistantScreenContext)
-            PersonaContextProjection.attach(messages.getJSONObject(messages.length() - 1), personaContext)
+            val initialUser = messages.last() as AgentMessage.User
+            messages[messages.lastIndex] = AssistantScreenContextProjection.attach(
+                initialUser.copy(
+                    messageId = initialUserMessageId,
+                    isRunStart = true,
+                ),
+                assistantScreenContext,
+            )
         }
-        if (!compactOnly && config.providerType == ProviderTypes.GEMINI) {
-            GeminiEphemeralState.markRunStart(messages.getJSONObject(messages.length() - 1))
-        }
-        if (compactOnly) messages.remove(messages.length() - 1)
-        val transcript = JSONArray()
+        if (compactOnly) messages.removeAt(messages.lastIndex)
+        val transcript = mutableListOf<AgentMessage>()
         // 旧 history 中的无效消息可能在组装时被跳过，系统边界不能由 history 条数倒推。
         val systemCount = AgentPromptBuilder.buildSystemMessages(
             config,
@@ -200,9 +177,9 @@ internal object AgentModelClient {
             roleplayContext,
             executionContext,
             extraSystemContext,
-        ).length()
-        fun toolsFor(capabilities: AgentToolCapabilities): JSONArray {
-            if (rewriteReply) return JSONArray()
+        ).size
+        fun toolsFor(capabilities: AgentToolCapabilities): List<AgentToolDefinition> {
+            if (rewriteReply) return emptyList()
             val tools = AgentToolCatalog.build(
                 terminalTools = config.terminalTools,
                 browserTools = config.browserTools,
@@ -220,14 +197,15 @@ internal object AgentModelClient {
             for (index in 0 until additionalTools.length()) {
                 tools.put(additionalTools.opt(index))
             }
-            return toolFilter?.invoke(tools) ?: tools
+            val filtered = toolFilter?.invoke(tools) ?: tools
+            return AgentToolDefinition.fromJsonArray(filtered)
         }
         val tools = toolsFor(initialCapabilities)
         onEvent(
             AgentEvent.RunStarted(
                 initialImages = images.size,
                 initialImageBytes = images.sumOf { it.bytes },
-                toolCount = tools.length(),
+                toolCount = tools.size,
                 terminalTools = config.terminalTools
             )
         )
@@ -235,7 +213,7 @@ internal object AgentModelClient {
         // Root 授权真正变化时整体重建；其余能力只增不减：短暂不可用的工具仍保留，执行时自行报告错误码。
         var promptRootAvailable = initialCapabilities.rootAvailable
         var publishedTools = tools
-        fun toolsForRound(): JSONArray {
+        fun toolsForRound(): List<AgentToolDefinition> {
             val capabilities = capabilitiesProvider()
             if (capabilities.rootAvailable != promptRootAvailable) {
                 val systemMessages = AgentPromptBuilder.buildSystemMessages(
@@ -247,19 +225,17 @@ internal object AgentModelClient {
                     executionContext,
                     extraSystemContext,
                 )
-                for (index in 0 until systemMessages.length()) {
-                    messages.put(index, systemMessages.getJSONObject(index))
+                for (index in systemMessages.indices) {
+                    messages[index] = systemMessages[index]
                 }
                 promptRootAvailable = capabilities.rootAvailable
                 publishedTools = toolsFor(capabilities)
                 return publishedTools
             }
-            val published = toolNames(publishedTools)
-            val added = toolsFor(capabilities).let { fresh ->
-                (0 until fresh.length()).map(fresh::getJSONObject).filter { toolName(it) !in published }
-            }
+            val published = publishedTools.mapTo(mutableSetOf()) { it.name }
+            val added = toolsFor(capabilities).filter { it.name !in published }
             if (added.isNotEmpty()) {
-                publishedTools = JSONArray(publishedTools.toString()).also { merged -> added.forEach(merged::put) }
+                publishedTools = publishedTools + added
             }
             return publishedTools
         }
@@ -267,7 +243,6 @@ internal object AgentModelClient {
             transcript = transcript,
             systemCount = systemCount,
             operationId = operationId,
-            traceId = traceId.ifBlank { operationId },
             onContextSnapshot = if (rewriteReply) ({ _ -> }) else onContextSnapshot,
             onTranscript = onTranscript,
             sessionId = sessionId,
@@ -294,14 +269,16 @@ internal object AgentModelClient {
             onEvent = onEvent,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
             roleplayContext = roleplayContext,
-            runProfile = runProfile,
             initialSupplementIndex = initialSupplementIndex,
             toolsForRound = ::toolsForRound,
+            maxRounds = maxRounds,
+            repeatToolBreakerEnabled = repeatToolBreakerEnabled,
+            subagentsDigestProvider = subagentsDigestProvider,
         )
+        onForkHistoryProviderReady?.invoke(loop::completedHistoryForFork)
         val result = try {
             if (compactOnly) loop.compactOnly() else loop.run()
         } catch (throwable: Throwable) {
-            modelSpan.fail(throwable.javaClass.simpleName)
             throw AgentModelExecutionException(
                 cause = throwable,
                 contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
@@ -313,7 +290,6 @@ internal object AgentModelClient {
                 )),
             )
         }
-        modelSpan.finish()
         return ModelResponse.Text(
             content = result.content,
             contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
@@ -323,13 +299,11 @@ internal object AgentModelClient {
                 0,
                 result.sensitiveToolCallIds,
             ),
+            stopReason = result.stopReason,
+            sources = result.sources,
+            hasSensitiveReads = result.sensitiveToolCallIds.isNotEmpty(),
         )
     }
-
-    private fun toolName(tool: JSONObject): String? = tool.optJSONObject("function")?.optString("name")
-
-    private fun toolNames(tools: JSONArray): Set<String> =
-        (0 until tools.length()).mapNotNullTo(mutableSetOf()) { toolName(tools.getJSONObject(it)) }
 
     private fun ModelConfig.validate() {
         require(baseUrl.isNotBlank()) {
@@ -387,7 +361,7 @@ internal object AgentModelClient {
         text: String,
         images: List<ModelImage>,
     ): ConversationMessage =
-        AgentConversationCodec.durableMessage(AgentConversationCodec.userMessage(text, images))
+        AgentConversationCodec.durableMessage(AgentMessage.user(text, images))
 
     internal fun summarizeOpenUriArguments(argumentsJson: String): String =
         traceFormatter.summarizeOpenUriArguments(argumentsJson)
@@ -409,9 +383,11 @@ internal object AgentModelClient {
         val model: String,
         val modelDisplayName: String = "",
         val contextWindow: Int? = null,
+        val maxOutputTokens: Int? = null,
+        val supportsImageInput: Boolean = true,
+        val supportsTemperature: Boolean? = null,
+        val reasoningReplayField: String? = null,
         val systemPrompt: String,
-        /** 人格线：换掉工程口径（主动性、任务清单、收尾方式），工具与安全说明保留。 */
-        val companionPrompt: Boolean = false,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
         val openAiEndpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
         val geminiEndpointMode: String = GeminiEndpointMode.AI_STUDIO,
@@ -450,6 +426,9 @@ internal object AgentModelClient {
         /** 未知窗口不阻断对话：只关闭依赖窗口的自动压缩，手动压缩与服务商溢出错误照常可用。 */
         val knownContextWindow: Int?
             get() = contextWindow?.takeIf { it > 0 }
+
+        val knownMaxOutputTokens: Int?
+            get() = maxOutputTokens?.takeIf { it > 0 }
     }
 
     @Serializable
@@ -465,8 +444,6 @@ internal object AgentModelClient {
         val summaryThroughUserTurn: Int = 0,
         val messageId: String = "",
         val compactionArchiveId: String = "",
-        /** 压缩摘要里逐字保留的用户约束，JSON 数组文本；不参与有损摘要。 */
-        val pinnedConstraints: String = "",
     )
 
     fun interface ToolExecutor {
@@ -509,6 +486,9 @@ internal object AgentModelClient {
             val reasoningContent: String = "",
             val transcript: List<ConversationMessage> = emptyList(),
             val contextSnapshot: AgentContextSnapshot? = null,
+            val stopReason: String = SubagentActivitySnapshot.STOP_COMPLETED,
+            val sources: List<CitationSource> = emptyList(),
+            val hasSensitiveReads: Boolean = false,
         ) : ModelResponse
     }
 

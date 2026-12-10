@@ -2,7 +2,11 @@ package io.github.mangi.eta.ui.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -50,17 +54,17 @@ import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
-import io.github.mangi.eta.ui.screens.settings.UsageStatsScreen
-import io.github.mangi.eta.ui.screens.settings.TraceScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentHomeAction
+import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentSkillsAction
 import io.github.mangi.eta.ui.model.AgentSystemEnhanceAction
 import io.github.mangi.eta.ui.model.AgentToolsAction
@@ -78,7 +82,6 @@ import io.github.mangi.eta.ui.screens.providers.ModelProviderListScreen
 import io.github.mangi.eta.ui.screens.backup.DataBackupScreen
 import io.github.mangi.eta.ui.screens.browser.AgentBrowserActivity
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
-import io.github.mangi.eta.agent.voice.AssistantConversation
 import io.github.mangi.eta.ui.screens.characters.CharacterDetailScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterEditorScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterLibraryScreen
@@ -87,15 +90,16 @@ import io.github.mangi.eta.ui.screens.characters.CharacterPersonaScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
+import io.github.mangi.eta.ui.screens.mcp.McpServerCallsScreen
+import io.github.mangi.eta.ui.screens.mcp.McpServerHostScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
-import io.github.mangi.eta.ui.screens.memory.AgentMemoryEntriesScreen
+import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
+import io.github.mangi.eta.ui.screens.projects.MoveToProjectSheet
+import io.github.mangi.eta.ui.screens.projects.ProjectEditorSheet
+import io.github.mangi.eta.ui.screens.projects.ProjectEmptyChatState
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
-import io.github.mangi.eta.ui.screens.persona.PersonaMonitorScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
-import io.github.mangi.eta.ui.screens.plugins.AgentPluginsScreen
-import io.github.mangi.eta.ui.screens.plugins.PluginDetailScreen
-import io.github.mangi.eta.ui.screens.plugins.PluginPanelScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
@@ -151,8 +155,10 @@ fun AgentAppRoot(
     onSharedContentAccepted: () -> Unit = {},
     openSpeechSettings: Boolean = false,
     openTerminal: Boolean = false,
+    openMcpServerHost: Boolean = false,
     onTerminalOpened: () -> Unit = {},
     onSpeechSettingsOpened: () -> Unit = {},
+    onMcpServerHostOpened: () -> Unit = {},
     onAssistantConversationOpened: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -171,12 +177,17 @@ fun AgentAppRoot(
             onTerminalOpened()
         }
     }
+    LaunchedEffect(openMcpServerHost) {
+        if (openMcpServerHost) {
+            if (backStack.lastOrNull() != AppRoute.McpServerHost) backStack.add(AppRoute.McpServerHost)
+            onMcpServerHostOpened()
+        }
+    }
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     var navigationResetKey by rememberSaveable { mutableIntStateOf(0) }
     val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
     val skills = appViewModel.skills
-    val plugins = appViewModel.plugins
     val memory = appViewModel.memory
     val permissionHealth = appViewModel.permissionHealth
     val configuration = LocalConfiguration.current
@@ -185,10 +196,35 @@ fun AgentAppRoot(
     val communityCatalogStore = viewModel<CommunityCatalogViewModel>().store
     val requestExecutionNotifications = rememberExecutionNotificationRequest()
     val requestLocalNetworkPermission = rememberLocalNetworkPermissionRequest(permissionHealth::refreshPermissionHealth)
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
+    var runtimePermissionAttempt by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    val runtimePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
+        val attempt = runtimePermissionAttempt
+        runtimePermissionAttempt = null
         permissionHealth.refreshPermissionHealth()
+        if (attempt != null) {
+            val (requested, hadRationaleBefore) = attempt
+            val stillDenied = requested.any { results[it] != true }
+            val activity = context.findActivity()
+            val hasRationaleAfter = activity != null &&
+                requested.any { activity.shouldShowRequestPermissionRationale(it) }
+            // 系统未弹出授权框（已勾选“不再询问”/永久拒绝）时直接跳转应用详情页。
+            if (stillDenied && !hadRationaleBefore && !hasRationaleAfter) {
+                openAppDetailsSettings(context)
+            }
+        }
+    }
+    val requestOrOpenRuntimePermissions: (Array<String>, Boolean) -> Unit = { permissions, alreadyGranted ->
+        if (alreadyGranted) {
+            openAppDetailsSettings(context)
+        } else {
+            val activity = context.findActivity()
+            val hadRationaleBefore = activity != null &&
+                permissions.any { activity.shouldShowRequestPermissionRationale(it) }
+            runtimePermissionAttempt = permissions.toList() to hadRationaleBefore
+            runtimePermissionLauncher.launch(permissions)
+        }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -206,7 +242,11 @@ fun AgentAppRoot(
     var conversationPaneOpen by rememberSaveable { mutableStateOf(false) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+    var conversationBatchDeleteTarget by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
     var conversationExportTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+    var projectEditorRequest by remember { mutableStateOf<ProjectEditorRequest?>(null) }
+    var moveToProjectRequest by remember { mutableStateOf<MoveToProjectRequest?>(null) }
+    var projectDeleteTarget by remember { mutableStateOf<Project?>(null) }
     var messageDeleteTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
     var messageRegenerateTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
     val conversationExportLauncher = rememberLauncherForActivityResult(
@@ -246,14 +286,6 @@ fun AgentAppRoot(
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
     }
 
-    LaunchedEffect(requestedConversationId) {
-        val conversationId = requestedConversationId ?: return@LaunchedEffect
-        agentState.selectConversation(conversationId)
-        conversationPaneOpen = false
-        navigator.popToHome()
-        onRequestedConversationOpened()
-    }
-
     LaunchedEffect(requestedArchivedConversation) {
         val request = requestedArchivedConversation ?: return@LaunchedEffect
         // 外部入口的结果要先导入归档才有会话；找不到时停在当前界面，不切到无关的会话。
@@ -272,8 +304,8 @@ fun AgentAppRoot(
     }
 
     LaunchedEffect(assistantConversationKey) {
-        assistantConversationKey ?: return@LaunchedEffect
-        val opened = agentState.openAssistantConversation()
+        val conversationKey = assistantConversationKey ?: return@LaunchedEffect
+        val opened = agentState.openAssistantConversation(conversationKey)
         if (opened) {
             conversationPaneOpen = false
             // 接管落到主聊天舞台：与主界面同一页面、同一侧边对话列表，不再开独立对话页。
@@ -310,30 +342,31 @@ fun AgentAppRoot(
 
     fun selectConversation(conversationId: String) {
         focusManager.clearFocus()
-        if (conversationId == AssistantConversation.ID) {
-            // 助理会话按固定 id 直接打开，不存在时不要伪造一条新对话。
-            uiScope.launch {
-                val opened = agentState.openAssistantConversation()
-                if (!opened) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.assistant_conversation_missing),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            }
-        } else {
-            agentState.selectConversation(conversationId)
-        }
+        agentState.selectConversation(conversationId)
         navigator.popToHome()
         conversationPaneOpen = false
     }
 
-    fun createConversation() {
+    LaunchedEffect(requestedConversationId) {
+        val conversationId = requestedConversationId ?: return@LaunchedEffect
+        selectConversation(conversationId)
+        onRequestedConversationOpened()
+    }
+
+    fun createConversation(projectId: String? = null) {
         focusManager.clearFocus()
-        agentState.createConversation()
+        agentState.createConversation(projectId = projectId)
         navigator.popToHome()
         conversationPaneOpen = false
+    }
+
+    fun removeConversationFromProject(conversation: ConversationSummaryUi) {
+        agentState.moveConversationsToProject(listOf(conversation.id), null)
+        Toast.makeText(
+            context,
+            resources.getString(R.string.project_removed_toast),
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     fun openConversationBrowser() {
@@ -350,6 +383,7 @@ fun AgentAppRoot(
         content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
     ) {
         val isHome = route is AppRoute.Home
+        val currentProject = if (isHome) agentState.currentConversationProject else null
         val hasPermissionAttention = permissionHealth.permissionHealthState.items.any { item ->
             item.id in CorePermissionAttentionIds &&
                 (item.status == PermissionStatusUi.Missing || item.status == PermissionStatusUi.Warning)
@@ -385,7 +419,52 @@ fun AgentAppRoot(
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
             },
-            onOpenPersonaMonitor = { pushRoute(AppRoute.PersonaMonitor) },
+            onConversationsDelete = { conversations, onConfirmed ->
+                if (conversations.isNotEmpty()) {
+                    conversationBatchDeleteTarget = BatchConversationDeleteRequest(
+                        conversations = conversations,
+                        onConfirmed = onConfirmed,
+                    )
+                }
+            },
+            onCreateProject = {
+                projectEditorRequest = ProjectEditorRequest(
+                    editingProject = null,
+                    openAfterCreate = true,
+                )
+            },
+            onProjectNewConversation = { projectId -> createConversation(projectId = projectId) },
+            onProjectEdit = { projectId ->
+                agentState.projects.firstOrNull { it.id == projectId }?.let { project ->
+                    projectEditorRequest = ProjectEditorRequest(
+                        editingProject = project,
+                        openAfterCreate = false,
+                    )
+                }
+            },
+            onProjectDelete = { projectId ->
+                agentState.projects.firstOrNull { it.id == projectId }?.let { project ->
+                    projectDeleteTarget = project
+                }
+            },
+            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+            onConversationMoveToProject = { conversation ->
+                moveToProjectRequest = MoveToProjectRequest(
+                    conversations = listOf(conversation),
+                    onCompleted = {},
+                )
+            },
+            onConversationRemoveFromProject = { conversation ->
+                removeConversationFromProject(conversation)
+            },
+            onConversationsMoveToProject = { conversations, onCompleted ->
+                if (conversations.isNotEmpty()) {
+                    moveToProjectRequest = MoveToProjectRequest(
+                        conversations = conversations,
+                        onCompleted = onCompleted,
+                    )
+                }
+            },
             onOpenTools = { pushRoute(AppRoute.Tools) },
             onOpenSkills = { pushRoute(AppRoute.Skills) },
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
@@ -401,6 +480,17 @@ fun AgentAppRoot(
             onHomeModelSelected = agentState::selectModel,
             onOpenCharacter = {
                 agentState.homeState.roleplay?.let { pushRoute(AppRoute.CharacterDetail(it.characterId)) }
+            },
+            onHomeNewConversationInContext = if (isHome) {
+                { createConversation(projectId = currentProject?.id) }
+            } else null,
+            onEditCurrentProject = currentProject?.let { project ->
+                {
+                    projectEditorRequest = ProjectEditorRequest(
+                        editingProject = project,
+                        openAfterCreate = false,
+                    )
+                }
             },
         ) { padding ->
             Box(
@@ -437,71 +527,91 @@ fun AgentAppRoot(
                     cornerClipRadius = rememberNavSystemCornerRadius(),
                 ),
             ) {
+                    val handleChatAction: (AgentHomeAction) -> Unit = { action ->
+                        when (action) {
+                            is AgentHomeAction.ReasoningEffortChanged ->
+                                agentState.updateReasoningEffort(action.effort)
+                            AgentHomeAction.CompactContext -> agentState.compactCurrentContext()
+                            AgentHomeAction.LoadEarlierMessages -> agentState.loadEarlierMessages()
+                            is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
+                            AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
+                            is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
+                            is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
+                            is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
+                            is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
+                            is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
+                            is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
+                            AgentHomeAction.StopRun -> agentState.stopCurrentRun()
+                            is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
+                            is AgentHomeAction.RemoveImage -> agentState.removePendingImage(action.id)
+                            is AgentHomeAction.FilesAttached -> agentState.attachFiles(action.uris)
+                            is AgentHomeAction.FolderAttached -> agentState.attachFolder(action.uri)
+                            is AgentHomeAction.FilePathAttached -> agentState.attachFilePath(action.path)
+                            is AgentHomeAction.RemoveFileReference ->
+                                agentState.removePendingFileReference(action.id)
+                            is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
+                            AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
+                            is AgentHomeAction.DeleteMessage -> {
+                                agentState.messageRevisionImpact(action.id)?.let { impact ->
+                                    messageDeleteTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
+                                }
+                            }
+                            is AgentHomeAction.RegenerateMessage -> {
+                                val impact = agentState.messageRevisionImpact(action.id)
+                                if (agentState.homeState.roleplay != null || impact?.laterTurnCount == 0) {
+                                    agentState.regenerateMessage(action.id)
+                                } else if (impact != null) {
+                                    messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
+                                }
+                            }
+                            is AgentHomeAction.BranchConversation ->
+                                agentState.branchConversation(action.conversationId, action.messageId)
+                            is AgentHomeAction.SelectReplyCandidate -> agentState.selectReplyCandidate(action.id, action.index)
+                            AgentHomeAction.OpenTools -> pushRoute(AppRoute.Tools)
+                            AgentHomeAction.OpenSkills -> pushRoute(AppRoute.Skills)
+                            AgentHomeAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
+                            AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
+                            AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
+                            AgentHomeAction.OpenBrowser -> openConversationBrowser()
+                            AgentHomeAction.ExpandRunTrace -> Unit
+                        }
+                    }
                     entry<AppRoute.Home>(swipeDismiss = activeSwipeDismiss) {
                         RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
+                            val activeProject = agentState.currentConversationProject
+                            val isBlankProjectDraft = activeProject != null &&
+                                agentState.homeState.messages.isEmpty() &&
+                                !agentState.homeState.hasEarlierMessages
                             AgentHomeScreen(
                                 state = agentState.homeState,
                                 modelPickerState = agentState.modelPickerState,
                                 isBranching = agentState.isBranchingCurrentConversation,
                                 conversationKey = agentState.conversationPaneState.selectedConversationId,
                                 topInset = shellPadding.calculateTopPadding(),
-                                pendingPluginInstall = plugins.uiState.pendingInstalls.firstOrNull(),
-                                pendingPluginInstallBusy = plugins.uiState.busyPluginId != null,
-                                onConfirmPluginInstall = plugins::confirmPendingInstall,
-                                onDismissPluginInstall = plugins::dismissPendingInstall,
-                                onAction = { action ->
-                                    when (action) {
-                                        is AgentHomeAction.ReasoningEffortChanged ->
-                                            agentState.updateReasoningEffort(action.effort)
-                                        AgentHomeAction.CompactContext -> agentState.compactCurrentContext()
-                                        AgentHomeAction.LoadEarlierMessages -> agentState.loadEarlierMessages()
-                                        is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
-                                        AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
-                                        is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
-                                        is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
-                                        is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
-                                        is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
-                                        is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
-                                        is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
-                                        AgentHomeAction.StopRun -> agentState.stopCurrentRun()
-                                        is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
-                                        is AgentHomeAction.RemoveImage -> agentState.removePendingImage(action.id)
-                                        is AgentHomeAction.FilesAttached -> agentState.attachFiles(action.uris)
-                                        is AgentHomeAction.FolderAttached -> agentState.attachFolder(action.uri)
-                                        is AgentHomeAction.FilePathAttached -> agentState.attachFilePath(action.path)
-                                        is AgentHomeAction.RemoveFileReference ->
-                                            agentState.removePendingFileReference(action.id)
-                                        is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
-                                        AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
-                                        is AgentHomeAction.DeleteMessage -> {
-                                            agentState.messageRevisionImpact(action.id)?.let { impact ->
-                                                messageDeleteTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
-                                            }
-                                        }
-                                        is AgentHomeAction.RegenerateMessage -> {
-                                            val impact = agentState.messageRevisionImpact(action.id)
-                                            if (agentState.homeState.roleplay != null || impact?.laterTurnCount == 0) {
-                                                agentState.regenerateMessage(action.id)
-                                            } else if (impact != null) {
-                                                messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
-                                            }
-                                        }
-                                        is AgentHomeAction.BranchConversation ->
-                                            agentState.branchConversation(action.conversationId, action.messageId)
-                                        is AgentHomeAction.SelectReplyCandidate -> agentState.selectReplyCandidate(action.id, action.index)
-                                        AgentHomeAction.OpenTools -> pushRoute(AppRoute.Tools)
-                                        AgentHomeAction.OpenSkills -> pushRoute(AppRoute.Skills)
-                                        AgentHomeAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
-                                        AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
-                                        AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
-                                        AgentHomeAction.OpenBrowser -> openConversationBrowser()
-                                        AgentHomeAction.ExpandRunTrace -> Unit
-                                    }
-                                },
+                                onAction = handleChatAction,
                                 isLoadingConversation = agentState.isLoadingConversation,
                                 conversationLoadFailed = agentState.conversationLoadFailed,
                                 historyLoadState = agentState.historyLoadState,
                                 isDrawerOpen = conversationPaneOpen,
+                                emptyContent = activeProject?.let { project ->
+                                    { emptyModifier ->
+                                        ProjectEmptyChatState(
+                                            project = project,
+                                            onEditProject = {
+                                                projectEditorRequest = ProjectEditorRequest(
+                                                    editingProject = project,
+                                                    openAfterCreate = false,
+                                                )
+                                            },
+                                            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+                                            onOpenTerminal = { pushRoute(AppRoute.Terminal) },
+                                            modifier = emptyModifier,
+                                        )
+                                    }
+                                },
+                                inputPlaceholderOverride = if (isBlankProjectDraft) {
+                                    stringResource(R.string.project_hub_input_placeholder, activeProject.name)
+                                } else null,
                             )
                         }
                     }
@@ -559,9 +669,6 @@ fun AgentAppRoot(
                     entry<AppRoute.AssistantOverlaySettings>(swipeDismiss = activeSwipeDismiss) {
                         AssistantOverlaySettingsScreen(onBack = ::popRoute)
                     }
-                    entry<AppRoute.PersonaMonitor>(swipeDismiss = activeSwipeDismiss) {
-                        PersonaMonitorScreen(onBack = ::popRoute)
-                    }
                     entry<AppRoute.Skills>(swipeDismiss = activeSwipeDismiss) {
                         LaunchedEffect(Unit) {
                             skills.refreshSkills()
@@ -580,97 +687,6 @@ fun AgentAppRoot(
                                     is AgentSkillsAction.ReinstallBuiltin -> skills.reinstallBuiltin(action.skillId)
                                 }
                             },
-                        )
-                    }
-                    entry<AppRoute.Plugins>(swipeDismiss = activeSwipeDismiss) {
-                        LaunchedEffect(Unit) { plugins.refresh() }
-                        DisposableEffect(lifecycleOwner) {
-                            val observer = LifecycleEventObserver { _, event ->
-                                if (event == Lifecycle.Event.ON_RESUME) plugins.refreshAuthStates()
-                            }
-                            lifecycleOwner.lifecycle.addObserver(observer)
-                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                        }
-                        AgentPluginsScreen(
-                            state = plugins.uiState,
-                            onBack = ::popRoute,
-                            onSearchQueryChange = plugins::updateSearchQuery,
-                            onInstallBuiltinConnector = plugins::installBuiltinConnector,
-                            onCreateCustomConnector = { name, loginUrl, desc, desktopMode, onCreated ->
-                                plugins.createCustomWebConnector(name, loginUrl, desc, desktopMode) { createdId ->
-                                    onCreated(createdId)
-                                }
-                            },
-                            onImportArchive = plugins::importArchive,
-                            onConfirmPending = plugins::confirmPendingInstall,
-                            onDismissPending = plugins::dismissPendingInstall,
-                            onTogglePlugin = plugins::togglePlugin,
-                            onOpenDetail = { pluginId -> pushRoute(AppRoute.PluginDetail(pluginId)) },
-                            onAskAiBuildPlugin = {
-                                createConversation()
-                                agentState.prefillDraft("请使用 plugin-builder 技能帮我制作一个 Eta 插件：")
-                            },
-                            onDismissNotice = plugins::dismissNotice,
-                        )
-                    }
-                    entry<AppRoute.PluginDetail>(swipeDismiss = activeSwipeDismiss) { route ->
-                        DisposableEffect(lifecycleOwner, route.pluginId) {
-                            val observer = LifecycleEventObserver { _, event ->
-                                if (event == Lifecycle.Event.ON_RESUME) plugins.refreshAuthStates()
-                            }
-                            lifecycleOwner.lifecycle.addObserver(observer)
-                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-                        }
-                        val record = plugins.uiState.plugins.firstOrNull { it.manifest.id == route.pluginId }
-                        PluginDetailScreen(
-                            record = record,
-                            storageBytes = plugins.storageSizeBytes(route.pluginId),
-                            authConnected = plugins.uiState.authConnectedMap[route.pluginId] == true,
-                            hasSavedTokenField = { key -> plugins.hasSavedTokenField(route.pluginId, key) },
-                            notice = plugins.uiState.notice,
-                            onDismissNotice = plugins::dismissNotice,
-                            onBack = ::popRoute,
-                            onToggleEnabled = { enabled -> plugins.togglePlugin(route.pluginId, enabled) },
-                            onToggleSurface = { surface, enabled ->
-                                plugins.toggleSurface(route.pluginId, surface, enabled)
-                            },
-                            onOpenPanel = { panelId -> pushRoute(AppRoute.PluginPanel(route.pluginId, panelId)) },
-                            onOpenWebLogin = { loginUrl, _ ->
-                                if (loginUrl.isNotBlank()) {
-                                    context.startActivity(
-                                        AgentBrowserActivity.createIntent(
-                                            context = context,
-                                            sessionKey = "connector_login:${route.pluginId}",
-                                            initialUrl = loginUrl,
-                                        ),
-                                    )
-                                }
-                            },
-                            onSaveTokenFields = { values -> plugins.saveTokenAuth(route.pluginId, values) },
-                            onDisconnectAuth = { plugins.disconnectAuth(route.pluginId) },
-                            onAskAiFixPlugin = { broken ->
-                                val dir = plugins.pluginDir(broken.manifest.id).absolutePath
-                                createConversation()
-                                agentState.prefillDraft(
-                                    "请使用 plugin-builder 技能帮我检查并修复插件「${broken.manifest.name}」（目录：$dir），最近报错：${broken.lastError.orEmpty()}",
-                                )
-                            },
-                            onUninstall = {
-                                plugins.uninstallPlugin(route.pluginId)
-                                popRoute()
-                            },
-                        )
-                    }
-                    entry<AppRoute.PluginPanel>(swipeDismiss = activeSwipeDismiss) { route ->
-                        LaunchedEffect(route.pluginId, route.panelId) {
-                            plugins.openPanel(route.pluginId, route.panelId)
-                        }
-                        PluginPanelScreen(
-                            state = plugins.panelState,
-                            pluginDir = runCatching { plugins.pluginDir(route.pluginId) }.getOrNull(),
-                            onBack = ::popRoute,
-                            onRefresh = { plugins.openPanel(route.pluginId, route.panelId) },
-                            onAction = { actionId, value -> plugins.dispatchPanelAction(actionId, value) },
                         )
                     }
                     entry<AppRoute.Characters>(swipeDismiss = activeSwipeDismiss) {
@@ -727,7 +743,49 @@ fun AgentAppRoot(
                                     is PermissionHealthAction.OpenItemAction -> {
                                         when (action.itemId) {
                                             LOCAL_NETWORK_PERMISSION_ITEM_ID -> requestLocalNetworkPermission()
-                                            "calendar" -> locationPermissionLauncher.launch(io.github.mangi.eta.agent.device.CalendarPermissions.requested)
+                                            "all_files" -> {
+                                                val opened = startActivityIfAvailable(
+                                                    context,
+                                                    Intent(
+                                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                        Uri.parse("package:${context.packageName}"),
+                                                    ),
+                                                )
+                                                if (!opened && !startActivityIfAvailable(
+                                                        context,
+                                                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                                                    )
+                                                ) {
+                                                    openAppDetailsSettings(context)
+                                                }
+                                            }
+                                            "exact_alarm" -> {
+                                                if (!startActivityIfAvailable(
+                                                        context,
+                                                        Intent(
+                                                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                                            Uri.parse("package:${context.packageName}"),
+                                                        ),
+                                                    )
+                                                ) {
+                                                    openAppDetailsSettings(context)
+                                                }
+                                            }
+                                            "microphone" -> {
+                                                val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                                                    PackageManager.PERMISSION_GRANTED
+                                                requestOrOpenRuntimePermissions(
+                                                    arrayOf(Manifest.permission.RECORD_AUDIO),
+                                                    granted,
+                                                )
+                                            }
+                                            "calendar" -> {
+                                                val granted = io.github.mangi.eta.agent.device.CalendarPermissions.granted(context, true)
+                                                requestOrOpenRuntimePermissions(
+                                                    io.github.mangi.eta.agent.device.CalendarPermissions.requested,
+                                                    granted,
+                                                )
+                                            }
                                             "notification_policy" -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                                             "accessibility" -> {
                                                 runCatching {
@@ -774,11 +832,12 @@ fun AgentAppRoot(
                                             "location" -> {
                                                 when (DeviceLocationProvider.accessState(context)) {
                                                     DeviceLocationProvider.AccessState.DENIED -> {
-                                                        locationPermissionLauncher.launch(
+                                                        requestOrOpenRuntimePermissions(
                                                             arrayOf(
                                                                 Manifest.permission.ACCESS_COARSE_LOCATION,
                                                                 Manifest.permission.ACCESS_FINE_LOCATION,
-                                                            )
+                                                            ),
+                                                            false,
                                                         )
                                                     }
                                                     DeviceLocationProvider.AccessState.FOREGROUND_ONLY -> {
@@ -875,7 +934,22 @@ fun AgentAppRoot(
                         )
                     }
                     entry<AppRoute.Memory>(swipeDismiss = activeSwipeDismiss) {
-                        AgentMemoryEntriesScreen(onBack = ::popRoute)
+                        LaunchedEffect(Unit) {
+                            memory.refreshMemory()
+                        }
+                        AgentMemoryScreen(
+                            state = memory.memoryState,
+                            onAction = { action ->
+                                when (action) {
+                                    AgentMemoryAction.NavigateBack -> popRoute()
+                                    is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
+                                    is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
+                                    AgentMemoryAction.Save -> memory.saveMemory()
+                                    AgentMemoryAction.Clear -> memory.clearMemory()
+                                    AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
+                                }
+                            },
+                        )
                     }
                     entry<AppRoute.LinuxEnvironment>(swipeDismiss = activeSwipeDismiss) {
                         LinuxEnvironmentScreen(
@@ -903,12 +977,6 @@ fun AgentAppRoot(
                             onBack = ::popRoute
                         )
                     }
-                    entry<AppRoute.UsageStats>(swipeDismiss = activeSwipeDismiss) {
-                        UsageStatsScreen(onBack = ::popRoute)
-                    }
-                    entry<AppRoute.Trace>(swipeDismiss = activeSwipeDismiss) {
-                        TraceScreen(onBack = ::popRoute)
-                    }
                     entry<AppRoute.CommunityCatalog>(swipeDismiss = activeSwipeDismiss) {
                         CommunityCatalogScreen(
                             store = communityCatalogStore,
@@ -929,6 +997,15 @@ fun AgentAppRoot(
                             onNavigate = { route -> pushRoute(route) },
                             onBack = ::popRoute,
                         )
+                    }
+                    entry<AppRoute.McpServerHost>(swipeDismiss = activeSwipeDismiss) {
+                        McpServerHostScreen(
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.McpServerCalls>(swipeDismiss = activeSwipeDismiss) {
+                        McpServerCallsScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.McpServerDetail>(swipeDismiss = activeSwipeDismiss) { route ->
                         McpServerDetailScreen(
@@ -1103,6 +1180,59 @@ fun AgentAppRoot(
         )
     }
 
+    var retainedBatchDelete by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
+    conversationBatchDeleteTarget?.let { retainedBatchDelete = it }
+    val batchDeleteCount = retainedBatchDelete?.conversations?.size ?: 0
+    val batchHasActiveRun = retainedBatchDelete?.conversations?.any { it.isActiveRun } == true
+    val batchDeleteSummary = if (batchDeleteCount > 0) {
+        pluralStringResource(
+            if (batchHasActiveRun) {
+                R.plurals.conversation_batch_delete_active_body
+            } else {
+                R.plurals.conversation_batch_delete_body
+            },
+            batchDeleteCount,
+            batchDeleteCount,
+        )
+    } else {
+        ""
+    }
+    GlassDialog(
+        show = conversationBatchDeleteTarget != null,
+        backdrop = sceneBackdrop,
+        title = pluralStringResource(
+            R.plurals.conversation_batch_delete_title,
+            batchDeleteCount.coerceAtLeast(1),
+            batchDeleteCount,
+        ),
+        summary = batchDeleteSummary,
+        onDismissRequest = { conversationBatchDeleteTarget = null },
+        onDismissFinished = { if (conversationBatchDeleteTarget == null) retainedBatchDelete = null },
+    ) {
+        DialogActions(
+            confirmText = stringResource(
+                if (batchHasActiveRun) {
+                    R.string.conversation_stop_and_delete
+                } else {
+                    R.string.action_delete
+                },
+            ),
+            destructive = true,
+            onCancel = { conversationBatchDeleteTarget = null },
+            onConfirm = {
+                retainedBatchDelete?.let { request ->
+                    val ids = request.conversations.mapTo(linkedSetOf()) { it.id }
+                    if ((backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey in ids) {
+                        navigator.popToHome()
+                    }
+                    agentState.deleteConversations(ids)
+                    request.onConfirmed()
+                }
+                conversationBatchDeleteTarget = null
+            },
+        )
+    }
+
     var retainedDeleteMessage by remember { mutableStateOf<MessageMutationTarget?>(null) }
     messageDeleteTarget?.let { retainedDeleteMessage = it }
     val deleteMessageSummary = retainedDeleteMessage?.let { target ->
@@ -1170,6 +1300,132 @@ fun AgentAppRoot(
             },
         )
     }
+
+    val activeEditor = projectEditorRequest
+    ProjectEditorSheet(
+        show = activeEditor != null,
+        editingProject = activeEditor?.editingProject,
+        onDismiss = { projectEditorRequest = null },
+        onSave = { draft ->
+            val request = projectEditorRequest
+            projectEditorRequest = null
+            if (request == null) return@ProjectEditorSheet
+            val editing = request.editingProject
+            if (editing == null) {
+                agentState.createProject(
+                    name = draft.name,
+                    workingDirKind = draft.workingDirKind,
+                    workingDirPath = draft.workingDirPath,
+                    createWorkspaceDirIfMissing = draft.createWorkspaceDirIfMissing,
+                    openAfterCreate = request.openAfterCreate,
+                    moveConversationIds = request.moveConversationIdsAfterCreate,
+                    onCreated = { created ->
+                        if (request.openAfterCreate) {
+                            navigator.popToHome()
+                            conversationPaneOpen = false
+                        }
+                        if (request.moveConversationIdsAfterCreate.isNotEmpty()) {
+                            Toast.makeText(
+                                context,
+                                resources.getString(R.string.project_moved_toast, created.name),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        request.onCompleted()
+                    },
+                )
+            } else {
+                agentState.updateProject(
+                    project = editing.copy(
+                        name = draft.name,
+                        workingDirKind = draft.workingDirKind,
+                        workingDirPath = draft.workingDirPath,
+                    ),
+                    createWorkspaceDirIfMissing = draft.createWorkspaceDirIfMissing,
+                )
+                request.onCompleted()
+            }
+        },
+    )
+
+    val activeMove = moveToProjectRequest
+    val moveCurrentProjectId = activeMove?.conversations
+        ?.map { it.projectId }
+        ?.distinct()
+        ?.singleOrNull()
+    val moveCanRemove = activeMove?.conversations?.any { it.projectId != null } == true
+    MoveToProjectSheet(
+        show = activeMove != null,
+        projects = agentState.conversationPaneState.projects,
+        currentProjectId = moveCurrentProjectId,
+        canRemoveFromProject = moveCanRemove,
+        onDismiss = { moveToProjectRequest = null },
+        onSelectProject = { targetProjectId ->
+            val request = moveToProjectRequest
+            moveToProjectRequest = null
+            if (request == null) return@MoveToProjectSheet
+            val ids = request.conversations.map { it.id }
+            agentState.moveConversationsToProject(ids, targetProjectId)
+            val targetName = agentState.projects.firstOrNull { it.id == targetProjectId }?.name
+            if (!targetName.isNullOrBlank()) {
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.project_moved_toast, targetName),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            request.onCompleted()
+        },
+        onRemoveFromProject = {
+            val request = moveToProjectRequest
+            moveToProjectRequest = null
+            if (request == null) return@MoveToProjectSheet
+            val ids = request.conversations.map { it.id }
+            agentState.moveConversationsToProject(ids, null)
+            Toast.makeText(
+                context,
+                resources.getString(R.string.project_removed_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+            request.onCompleted()
+        },
+        onCreateProjectAndMove = {
+            val request = moveToProjectRequest
+            moveToProjectRequest = null
+            if (request == null) return@MoveToProjectSheet
+            projectEditorRequest = ProjectEditorRequest(
+                editingProject = null,
+                openAfterCreate = false,
+                moveConversationIdsAfterCreate = request.conversations.map { it.id },
+                onCompleted = request.onCompleted,
+            )
+        },
+    )
+
+    var retainedProjectDelete by remember { mutableStateOf<Project?>(null) }
+    projectDeleteTarget?.let { retainedProjectDelete = it }
+    GlassDialog(
+        show = projectDeleteTarget != null,
+        backdrop = sceneBackdrop,
+        title = retainedProjectDelete?.let {
+            stringResource(R.string.project_delete_confirm_title, it.name)
+        }.orEmpty(),
+        summary = stringResource(R.string.project_delete_confirm_message),
+        onDismissRequest = { projectDeleteTarget = null },
+        onDismissFinished = { if (projectDeleteTarget == null) retainedProjectDelete = null },
+    ) {
+        DialogActions(
+            confirmText = stringResource(R.string.action_delete),
+            destructive = true,
+            onCancel = { projectDeleteTarget = null },
+            onConfirm = {
+                retainedProjectDelete?.let { project ->
+                    agentState.deleteProject(project.id)
+                }
+                projectDeleteTarget = null
+            },
+        )
+    }
 }
 
 private val CorePermissionAttentionIds = setOf(
@@ -1177,6 +1433,50 @@ private val CorePermissionAttentionIds = setOf(
     "overlay",
     "accessibility",
     "notifications",
+)
+
+private fun startActivityIfAvailable(context: Context, intent: Intent): Boolean =
+    try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+private fun openAppDetailsSettings(context: Context) {
+    startActivityIfAvailable(
+        context,
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+        ),
+    )
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+private data class BatchConversationDeleteRequest(
+    val conversations: List<ConversationSummaryUi>,
+    val onConfirmed: () -> Unit,
+)
+
+private data class ProjectEditorRequest(
+    val editingProject: Project?,
+    val openAfterCreate: Boolean = true,
+    val moveConversationIdsAfterCreate: List<String> = emptyList(),
+    val onCompleted: () -> Unit = {},
+)
+
+private data class MoveToProjectRequest(
+    val conversations: List<ConversationSummaryUi>,
+    val onCompleted: () -> Unit,
 )
 
 private data class MessageMutationTarget(

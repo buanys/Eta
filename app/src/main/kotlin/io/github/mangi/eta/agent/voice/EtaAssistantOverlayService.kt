@@ -62,7 +62,6 @@ import io.github.mangi.eta.core.trace.TraceSpanName
 import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.model.AgentConversationCodec
-import org.json.JSONArray
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
@@ -520,6 +519,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
             AgentAppTheme(
                 appearance = appearance,
+                applyDensityScale = false,
             ) {
                 // ColorOS 在 Overlay 窗口切换期间可能短暂使用软件画布；RuntimeShader
                 // 无法在该画布绘制，因此浮窗统一使用 Miuix 的圆角回退路径。
@@ -749,9 +749,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             )
             // 上下文快照一并落库，否则从主界面接着聊会丢掉语音侧的历史。
             result.contextSnapshot?.let { snapshot ->
-                val history = JSONArray().also { array ->
-                    snapshot.messages.forEach { array.put(AgentConversationCodec.toJsonObject(it)) }
-                }.toString()
+                // 快照自带 encode()，不用再手工拼 JSONArray。
+                val history = snapshot.encode()
                 dao.insertContextCheckpointRow(
                     ConversationContextCheckpointEntity(
                         conversationId = conversationId,

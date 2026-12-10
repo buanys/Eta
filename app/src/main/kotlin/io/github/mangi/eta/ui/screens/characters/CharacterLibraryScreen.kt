@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.SportsBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -36,8 +33,10 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.Import
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.ErrorCorrection
+import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -84,14 +83,14 @@ internal fun CharacterLibraryScreen(
         onBack = onBack,
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Import,
+                icon = MiuixIcons.Symbol.Import,
                 contentDescription = importCardDesc,
                 enabled = !store.busy,
                 onClick = importCard,
             )
             Spacer(Modifier.width(8.dp))
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Add,
+                icon = MiuixIcons.Symbol.Add,
                 contentDescription = createCharacterText,
                 enabled = !store.busy,
                 onClick = createCharacter,
@@ -136,7 +135,7 @@ internal fun CharacterLibraryScreen(
                     ListEmptyState(
                         title = emptyTitle,
                         summary = emptySummary,
-                        icon = Icons.Rounded.SportsBar,
+                        icon = MiuixIcons.Symbol.Contacts,
                         action = {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TextButton(
@@ -159,7 +158,7 @@ internal fun CharacterLibraryScreen(
                     ListEmptyState(
                         title = noResultsTitle,
                         summary = noResultsSummary,
-                        icon = Icons.Rounded.SearchOff,
+                        icon = MiuixIcons.Symbol.ErrorCorrection,
                     )
                 }
             }

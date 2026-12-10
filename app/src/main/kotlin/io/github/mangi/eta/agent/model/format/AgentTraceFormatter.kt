@@ -5,17 +5,13 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
-import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
-import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
-import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.core.AppStrings
 import java.net.URI
 import java.util.Locale
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
-import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -103,15 +99,12 @@ internal class AgentTraceFormatter {
             "read_image" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
-            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
+            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_arg_read_history, "读取当前会话历史")
             "memory_get", "character_memory_get", "memory_write", "character_memory_write" ->
                 AgentPersonalResultFormatter.summarizeArguments(toolCall.name, toolCall.argumentsJson)
                     ?: AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
-            in AgentMemoryToolCatalog.names ->
-                summarizeMemoryArguments(toolCall.name, toolCall.argumentsJson)
-            AgentTaskListToolCatalog.TOOL_NAME -> summarizeTaskListArguments(toolCall.argumentsJson)
             "skills_list" -> AppStrings.get(R.string.trace_arg_skills_list, "查看技能列表")
             "skills_read" -> AppStrings.get(R.string.trace_arg_skills_read, "读取技能")
             "skills_read_resource" -> AppStrings.get(R.string.trace_arg_skills_read_resource, "读取技能资源")
@@ -147,8 +140,6 @@ internal class AgentTraceFormatter {
             SubagentActivitySnapshot.initialFromArguments(toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name == ImageGenToolCatalog.TOOL_NAME) {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
-        } else if (toolCall.name == AgentTaskListToolCatalog.TOOL_NAME) {
-            TaskListSnapshot.fromArgumentsJson(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name in AgentTerminalToolCatalog.names || toolCall.name == "run_command") {
             runCatching {
                 JSONObject(toolCall.argumentsJson)
@@ -298,42 +289,6 @@ internal class AgentTraceFormatter {
             if (query.isNotBlank()) "$label · $query" else label
         }.getOrDefault(label)
 
-    /**
-     * 记忆工具的参数直接决定写进库里的内容，摘要必须显示模型实际传了什么。
-     * 空关键词不再显示成「暂无内容」——那会让人以为工具没被调用，或者以为它自动补了词。
-     */
-    private fun summarizeMemoryArguments(name: String, argumentsJson: String): String {
-        val fallback = AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
-        return runCatching {
-            val args = JSONObject(argumentsJson)
-            when (name) {
-                "memory_search" -> {
-                    val label = AppStrings.get(R.string.trace_arg_memory_search, "检索记忆")
-                    val query = sanitizeSummaryValue(args.optString("query"), MAX_QUERY_SUMMARY_CHARS)
-                    if (query.isBlank()) {
-                        "$label · ${AppStrings.get(R.string.trace_arg_memory_no_query, "未给关键词")}"
-                    } else {
-                        "$label · $query"
-                    }
-                }
-                "memory_add" -> {
-                    val label = AppStrings.get(R.string.trace_arg_memory_add, "追加记忆")
-                    val content = sanitizeSummaryValue(args.optString("content"), MAX_QUERY_SUMMARY_CHARS)
-                    if (content.isBlank()) label else "$label · $content"
-                }
-                else -> {
-                    val label = when (name) {
-                        "memory_update" -> AppStrings.get(R.string.trace_arg_memory_update, "修改记忆")
-                        "memory_forget" -> AppStrings.get(R.string.trace_arg_memory_forget, "删除记忆")
-                        else -> AppStrings.get(R.string.trace_arg_memory_confirm, "确认记忆")
-                    }
-                    val id = args.optString("id").trim()
-                    if (id.length < 8) label else "$label · #${id.take(8)}"
-                }
-            }
-        }.getOrDefault(fallback)
-    }
-
     private fun summarizePointArguments(label: String, argumentsJson: String): String =
         runCatching {
             val arguments = JSONObject(argumentsJson)
@@ -446,8 +401,7 @@ internal class AgentTraceFormatter {
                 }
             }
             AgentSubagentToolCatalog.TOOL_NAME -> json?.let(::summarizeSubagentResult) ?: done
-            AgentTaskListToolCatalog.TOOL_NAME -> json?.let(::summarizeTaskListResult) ?: done
-            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
+            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_res_history_read, "已读取历史分页")
             "observe_screen" -> if (result.images.isNotEmpty()) {
@@ -538,36 +492,17 @@ internal class AgentTraceFormatter {
         }.joinToString(" · ")
     }
 
-    private fun summarizeTaskListArguments(argumentsJson: String): String {
-        val base = AppStrings.get(R.string.tool_update_task_list, "更新任务清单")
-        val snap = TaskListSnapshot.fromArgumentsJson(argumentsJson) ?: return base
-        return if (snap.title.isNullOrBlank()) {
-            "$base · ${snap.completedCount}/${snap.totalCount}"
-        } else {
-            "$base · ${snap.title} (${snap.completedCount}/${snap.totalCount})"
-        }
-    }
-
-    private fun summarizeTaskListResult(json: JSONObject): String {
-        val completed = json.optInt("completed", 0)
-        val total = json.optInt("total", 0)
-        val current = json.optString("current").trim()
-        return when {
-            total <= 0 -> AppStrings.get(R.string.trace_res_done, "完成")
-            current.isNotEmpty() -> "$completed/$total · $current"
-            else -> "$completed/$total"
-        }
-    }
-
     private fun summarizeSubagentArguments(argumentsJson: String): String = runCatching {
         val args = JSONObject(argumentsJson)
-        val resumeId = sanitizeSummaryValue(args.optString("resume"), 32)
-        val subagentType = sanitizeSummaryValue(args.optString("subagent_type"), 32)
-            .lowercase()
-            .ifBlank { if (resumeId.isNotBlank()) "subagent" else SubagentProfile.DEFAULT_TYPE }
+        val readonly = args.optBoolean("readonly", false)
+        val forked = args.optBoolean("fork", false)
+        val legacyType = sanitizeSummaryValue(args.optString("subagent_type"), 32).lowercase()
+        val modeTag = legacyType.ifBlank {
+            SubagentActivitySnapshot.modeLabel(readonly = readonly, forked = forked)
+        }
         val description = sanitizeSummaryValue(args.optString("description"), MAX_QUERY_SUMMARY_CHARS)
         listOfNotNull(
-            subagentType,
+            modeTag,
             description.takeIf { it.isNotBlank() },
         ).joinToString(" · ").ifBlank { "Subagent" }
     }.getOrDefault("Subagent")

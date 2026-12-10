@@ -16,9 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
@@ -61,7 +58,9 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -139,7 +138,7 @@ internal fun ImageGenGalleryScreen(
         actions = {
             if (records.isNotEmpty()) {
                 TopBarActionButton(
-                    icon = MiuixIcons.Glass.Delete,
+                    icon = MiuixIcons.Symbol.Delete,
                     contentDescription = stringResource(R.string.imagegen_gallery_clear_all_desc),
                     onClick = { confirmClearAll = true },
                 )
@@ -190,7 +189,7 @@ internal fun ImageGenGalleryScreen(
         if (records.isEmpty()) {
             item(key = "empty") {
                 ListEmptyState(
-                    icon = Icons.Rounded.PhotoLibrary,
+                    icon = MiuixIcons.Symbol.Image,
                     title = stringResource(R.string.imagegen_gallery_empty_title),
                     summary = stringResource(R.string.imagegen_gallery_empty_summary),
                 )
@@ -290,7 +289,7 @@ private fun GalleryImageTile(
             ) {
                 val deleteImageDesc = stringResource(R.string.imagegen_gallery_delete_image_desc)
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                     contentDescription = deleteImageDesc,
                     tint = Color.White,
                     modifier = Modifier.size(15.dp),

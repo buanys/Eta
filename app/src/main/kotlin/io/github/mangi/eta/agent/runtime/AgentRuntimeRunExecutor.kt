@@ -7,19 +7,8 @@ import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.tool.chat.ConversationHistoryTool
-import io.github.mangi.eta.core.trace.TraceFeature
-import io.github.mangi.eta.core.trace.TraceSpanName
-import io.github.mangi.eta.core.trace.startTraceSpan
 import io.github.mangi.eta.data.db.EtaDatabase
-import io.github.mangi.eta.data.db.PersonaDatabase
-import io.github.mangi.eta.agent.persona.PersonaAutonomy
-import io.github.mangi.eta.agent.persona.PersonaEventKind
-import io.github.mangi.eta.agent.persona.PersonaHints
-import io.github.mangi.eta.agent.persona.PersonaProfile
-import io.github.mangi.eta.agent.persona.PersonaSessionBuffer
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.plugin.tool.PluginRunSnapshot
-import io.github.mangi.eta.agent.plugin.tool.PluginToolExecutor
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
@@ -28,16 +17,16 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.agent.memory.ConversationMemoryPins
-import io.github.mangi.eta.agent.memory.MemoryInjection
-import io.github.mangi.eta.agent.memory.MemoryInjectionBuilder
-import io.github.mangi.eta.agent.memory.MemoryUsageJudge
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
+import io.github.mangi.eta.agent.project.ProjectRunContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
+import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentExecutor
+import io.github.mangi.eta.agent.subagent.SubagentSessionStore
 import io.github.mangi.eta.agent.mcp.McpRunSnapshot
 import io.github.mangi.eta.agent.mcp.McpToolExecutor
 import io.github.mangi.eta.agent.mcp.RoutingToolExecutor
@@ -57,18 +46,10 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
-import io.github.mangi.eta.data.repository.AgentMemorySnapshot
-import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
-import io.github.mangi.eta.data.repository.MemoryRepository
-import io.github.mangi.eta.data.repository.PersonaRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
-import io.github.mangi.eta.data.repository.PersonaDigestService
-import io.github.mangi.eta.data.repository.PersonaMemoryBridge
-import io.github.mangi.eta.data.repository.PersonaTick
-import io.github.mangi.eta.agent.persona.PersonaDigestClient
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
@@ -126,12 +107,6 @@ internal class AgentRuntimeRunExecutor(
 
         // 失败清理需要在 try 外拿到会话 id。
         var memoryConversationId: String? = null
-        val runSpan = startTraceSpan(
-            name = TraceSpanName.RUN_EXECUTE,
-            feature = TraceFeature.CHAT,
-            traceId = request.runId,
-            attributes = mapOf("operation" to request.operation),
-        )
         val result = try {
             val contextWindow = request.config.knownContextWindow
             checkpointRecorder = AgentRunCheckpointRecorder.create(appContext, request)
@@ -168,6 +143,11 @@ internal class AgentRuntimeRunExecutor(
             val roleplayContext = conversationId?.let { id ->
                 runBlocking { RoleplayRunContext.resolve(appContext, id, contextWindow, memoryEnabled) }
             }
+            val baseTerminalContext = TerminalExecutionContext.capture(appContext)
+            val projectContext = conversationId?.let { id ->
+                runBlocking { ProjectRunContext.resolve(appContext, id, baseTerminalContext) }
+            }
+            val effectiveTerminalContext = projectContext?.applyTo(baseTerminalContext) ?: baseTerminalContext
             if (request.operation == AgentRuntimeWire.OP_REWRITE_REPLY) {
                 require(roleplayContext != null) {
                     AppStrings.get(R.string.runtime_err_rewrite_roleplay_only, "只有角色会话可以改写角色回复")
@@ -190,95 +170,22 @@ internal class AgentRuntimeRunExecutor(
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 }
             }
-            // 助理用自己的记忆文件，且不受 App 侧记忆开关影响：
-            // 它记的是「这个人怎么用手机」，和 App 里做事的记忆是两回事。
-            val runProfile = AgentRunProfile.resolve(request.handoff?.source, conversationId)
-            // 人格状态只在个人助理入口生效：普通对话不读也不写。
-            var personaContext = ""
-            var personaIdentity = ""
-            if (runProfile === AgentRunProfile.ASSISTANT) {
-                val personaResult = runCatching {
-                    runBlocking {
-                        val persona = PersonaRepository(PersonaDatabase.get(appContext).personaDao())
-                        val identity = runCatching { persona.identityBlock() }.getOrDefault("")
-                        val prompt = request.prompt
-                        val detected = PersonaHints.detect(prompt)
-                        var snapshot = persona.record(
-                            kind = detected ?: PersonaEventKind.INTERACTION,
-                            reason = if (detected == null) "" else prompt.take(60),
-                        )
-                        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                        if (PersonaHints.isLateNight(hour)) {
-                            snapshot = persona.record(PersonaEventKind.LATE_NIGHT, "凌晨还在聊")
-                        }
-                        val now = System.currentTimeMillis()
-                        val expression = runCatching { persona.sampleExpression(PERSONA_SCOPE, now) }.getOrNull()
-                        val drift = PersonaSessionBuffer.consumeDrift()
-                        val meta = PersonaSessionBuffer.consumeMeta()
-                        val proactive = runCatching { persona.autonomy(prompt, snapshot, now) }
-                            .getOrDefault(PersonaAutonomy.Action.SILENT)
-                        val strategy = runCatching { persona.pickStrategy(prompt) }.getOrNull()
-                        PersonaHints.compose(
-                            PersonaHints.hint(snapshot),
-                            expression,
-                            drift,
-                            proactive,
-                            strategy,
-                            meta,
-                        ) to identity
-                    }
-                }
-                personaResult.onSuccess { (hint, identity) ->
-                    personaContext = hint
-                    personaIdentity = identity
-                }.onFailure { throwable ->
-                    AndroidAgentLogger.warnThrottled("persona_state_failed") {
-                        "Persona state unavailable: type=${throwable.safeLogType()}"
-                    }
-                }
-            }
-            // 优先读条目化的 memory.db；为空时回落到 Markdown 快照。
-            // 迁移（M6）还没做，回落保证切换过程中不会突然失忆。
-            val memoryInjection: InjectedMemory? = when {
-                runProfile === AgentRunProfile.ASSISTANT -> runCatching {
-                    injectedOrMarkdown(
-                        appContext = appContext,
+            val memoryContext = if (memoryEnabled) {
+                runCatching {
+                    ConversationMemoryPins.contextFor(
                         conversationId = conversationId,
-                        scope = runProfile.memoryScope,
+                        snapshot = AgentMemoryRepository.snapshot(),
                         contextWindow = request.config.contextWindow,
-                        query = request.prompt,
-                        markdown = { AssistantMemoryRepository.snapshot(appContext) },
-                    )
-                }.getOrElse { throwable ->
-                    AndroidAgentLogger.warnThrottled("assistant_memory_context_failed") {
-                        "Assistant memory context unavailable: type=${throwable.safeLogType()}"
-                    }
-                    null
-                }
-                memoryEnabled -> runCatching {
-                    injectedOrMarkdown(
-                        appContext = appContext,
-                        conversationId = conversationId,
-                        scope = AgentRunProfile.CHAT.memoryScope,
-                        contextWindow = request.config.contextWindow,
-                        query = request.prompt,
-                        markdown = { AgentMemoryRepository.snapshot() },
                     )
                 }.getOrElse { throwable ->
                     AndroidAgentLogger.warnThrottled("agent_memory_context_failed") {
                         "Agent memory context unavailable: type=${throwable.safeLogType()}"
                     }
-                    null
-                }
-                else -> null
-            }
-            val memoryContext = memoryInjection?.injection?.context ?: when {
-                runProfile === AgentRunProfile.ASSISTANT || memoryEnabled ->
                     AgentMemoryContextBuilder.empty(request.config.contextWindow)
-                else -> AgentMemoryContext.DISABLED
+                }
+            } else {
+                AgentMemoryContext.DISABLED
             }
-            // 画像与召回结果跟随用户消息，不进系统提示——那部分每轮都变。
-            val runtimeMemory = memoryInjection?.injection?.runtime.orEmpty()
             if (request.config.terminalTools || request.config.deviceDirectTools) {
                 // 启动探测由 App 拥有；模型首轮等待其结果，并在历史曾授权但临时未就绪时自动复检。
                 runController.throwIfCancelled()
@@ -306,14 +213,18 @@ internal class AgentRuntimeRunExecutor(
                     entrySurfaceGuard, checkpointRecorder,
                 )
             }
-            val executor = AgentLocalTools(
+            fun createLocalTools(
+                targetBrowserRunId: String,
+                targetBrowserSession: io.github.mangi.eta.agent.browser.AgentBrowserSession? = null,
+                targetBrowserSessionProvider: (() -> io.github.mangi.eta.agent.browser.AgentBrowserSession)? = null,
+                targetGuiControl: GuiControlCoordinator.RunControl?,
+            ): AgentLocalTools = AgentLocalTools(
                 context = appContext,
-                memoryScope = runProfile.memoryScope,
-                evidenceMessageId = "user-${request.runId}",
                 logger = AndroidAgentLogger,
-                browserRunId = request.runId,
-                browserSession = BrowserSessionRegistry.get(browserKey),
-                guiControl = guiRun,
+                browserRunId = targetBrowserRunId,
+                browserSession = targetBrowserSession,
+                browserSessionProvider = targetBrowserSessionProvider,
+                guiControl = targetGuiControl,
                 imageBudgetProvider = {
                     io.github.mangi.eta.agent.media.ModelImageBudget.forProviderType(request.config.providerType)
                 },
@@ -378,23 +289,17 @@ internal class AgentRuntimeRunExecutor(
                 runAvailableSkillIds = skillContext.installedSkills.mapTo(mutableSetOf()) { it.id },
                 pendingSkillConflict = pendingSkillConflict,
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
+                terminalExecutionContextOverride = effectiveTerminalContext,
             )
-            // 插件：只在对话里载入快照，插件注册的工具按本轮目录发布；执行器随 run 关闭。
-            val pluginSnapshot = if (request.operation == AgentRuntimeWire.OP_CHAT) {
-                runCatching { PluginRunSnapshot.load(appContext) }.getOrElse { throwable ->
-                    AndroidAgentLogger.warnThrottled("agent_plugin_snapshot_failed") {
-                        "Plugin tool snapshot unavailable: type=${throwable.safeLogType()}"
-                    }
-                    PluginRunSnapshot.EMPTY
-                }
-            } else {
-                PluginRunSnapshot.EMPTY
-            }
-            val activePluginExecutor = PluginToolExecutor(appContext, pluginSnapshot)
+
+            val executor = createLocalTools(
+                targetBrowserRunId = request.runId,
+                targetBrowserSession = BrowserSessionRegistry.get(browserKey),
+                targetGuiControl = guiRun,
+            )
             val routingExecutor = RoutingToolExecutor(
                 local = executor,
                 mcp = McpToolExecutor(mcpSnapshot),
-                plugin = activePluginExecutor,
             )
             toolExecutor = routingExecutor
             toolsBinding = runController.register(routingExecutor::close)
@@ -422,31 +327,6 @@ internal class AgentRuntimeRunExecutor(
             val subagentAllowed = {
                 request.config.subagentTools && currentPermissions().subagentTools
             }
-            val subagentExecutor = SubagentExecutor(
-                conversationKey = browserKey,
-                parentController = runController,
-                configProvider = {
-                    val rawSubagentConfig = runBlocking {
-                        RuntimeConfigRepository.subagentRuntimeConfig(request.config)
-                    }
-                    AgentRuntimePolicy.constrain(rawSubagentConfig, currentPermissions())
-                },
-                capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
-                baseToolExecutor = routingExecutor,
-                skillContext = skillContext,
-                memoryContext = memoryContext,
-                mcpTools = mcpTools,
-                executionContext = executor.terminalExecutionContext,
-                onProgress = { progressEvent ->
-                    acceptEvent(
-                        session,
-                        progressEvent,
-                        archivedEvents,
-                        entrySurfaceGuard,
-                        checkpointRecorder,
-                    )
-                },
-            )
             val scheduledToolExecutor = ScheduledTaskToolExecutor(
                 context = appContext,
                 activeRunContext = scheduledRunContext,
@@ -477,7 +357,6 @@ internal class AgentRuntimeRunExecutor(
                 includeScheduledSelfRunTools = scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
             )
-            pluginSnapshot.appendModelTools(runTools)
             val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
                 if (scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools) {
                     { sourceTools ->
@@ -494,6 +373,101 @@ internal class AgentRuntimeRunExecutor(
                 } else {
                     null
                 }
+            val extraSystemContext = listOfNotNull(
+                projectContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+            ).joinToString("\n\n")
+
+            val forkHistoryProviderRef = AtomicReference<() -> List<AgentModelClient.ConversationMessage>> {
+                request.history
+            }
+
+            val subagentExecutor = SubagentExecutor(
+                appContext = appContext,
+                parentRunId = request.runId,
+                sessionScopeKey = browserKey,
+                conversationId = conversationId,
+                parentController = runController,
+                settingsProvider = {
+                    runBlocking { RuntimeConfigRepository.subagentSettings() }
+                },
+                configProvider = { forked ->
+                    val rawSubagentConfig = runBlocking {
+                        RuntimeConfigRepository.subagentRuntimeConfig(
+                            primaryConfig = request.config,
+                            forked = forked,
+                        )
+                    }
+                    AgentRuntimePolicy.constrain(rawSubagentConfig, currentPermissions())
+                },
+                capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
+                scopedToolsFactory = { subagentId, childController, resourceScope ->
+                    val childGuiRun = if (scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools) {
+                        null
+                    } else {
+                        guiControl.openRun("${request.runId}:$subagentId", childController).also {
+                            resourceScope.attachCloseable(it)
+                        }
+                    }
+                    val childLocalTools = createLocalTools(
+                        targetBrowserRunId = resourceScope.browserRunId,
+                        targetBrowserSessionProvider = resourceScope::acquireIsolatedBrowserSession,
+                        targetGuiControl = childGuiRun,
+                    )
+                    val childRouting = RoutingToolExecutor(
+                        local = childLocalTools,
+                        mcp = McpToolExecutor(mcpSnapshot),
+                    )
+                    resourceScope.attachCloseable(childRouting)
+                    AgentModelClient.ToolExecutor { subCall ->
+                        if (scheduledRunContext != null &&
+                            !scheduledRunContext.capabilities.guiTools &&
+                            AgentToolRequirements.requiresGuiControl(subCall.name)
+                        ) {
+                            AgentModelClient.ToolResult(
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("code", "GUI_DISABLED_IN_SCHEDULED_TASK")
+                                    .put("message", "当前定时任务未开启应用界面（GUI）操作权限，本次未执行")
+                                    .toString(),
+                            )
+                        } else if (subCall.name == AgentConversationToolCatalog.READ_HISTORY && historyTool != null) {
+                            historyTool.execute(subCall)
+                        } else if (subCall.name in CharacterMemoryTools.NAMES && characterMemoryTools != null) {
+                            if (!Prefs.isToolEnabled(subCall.name)) {
+                                AgentModelClient.ToolResult(
+                                    JSONObject()
+                                        .put("ok", false)
+                                        .put("code", "TOOL_DISABLED")
+                                        .put("message", "工具 ${subCall.name} 已在工具列表中关闭，本次未执行")
+                                        .toString(),
+                                )
+                            } else {
+                                characterMemoryTools.execute(subCall)
+                            }
+                        } else {
+                            childRouting.execute(subCall)
+                        }
+                    }
+                },
+                skillContext = skillContext,
+                memoryContext = memoryContext,
+                roleplayContext = roleplayContext,
+                extraSystemContext = extraSystemContext,
+                additionalToolsProvider = { JSONArray(runTools.toString()) },
+                parentToolFilter = scheduledToolFilter,
+                forkHistoryProvider = { forkHistoryProviderRef.get().invoke() },
+                executionContext = executor.terminalExecutionContext,
+                onProgress = { progressEvent ->
+                    acceptEvent(
+                        session,
+                        progressEvent,
+                        archivedEvents,
+                        entrySurfaceGuard,
+                        checkpointRecorder,
+                    )
+                },
+            )
             val runToolExecutor = AgentModelClient.ToolExecutor { call ->
                 if (call.name in ImageGenToolCatalog.names) {
                     if (!Prefs.isToolEnabled(call.name)) {
@@ -531,8 +505,6 @@ internal class AgentRuntimeRunExecutor(
                                 .put("message", "Subagent 权限已关闭")
                                 .toString(),
                         )
-                    } else if (call.name == AgentSubagentToolCatalog.PROFILE_TOOL_NAME) {
-                        subagentExecutor.executeProfileManagement(call)
                     } else {
                         subagentExecutor.execute(call.round, call)
                     }
@@ -559,20 +531,12 @@ internal class AgentRuntimeRunExecutor(
                 }
             }
             val completedResponse = AgentModelClient.complete(
-                config = request.config.copy(
-                    // 人格卡拼在系统提示最前：只有用户改卡才会变，前缀缓存不受影响。
-                    systemPrompt = listOf(request.config.systemPrompt, personaIdentity)
-                        .filter { it.isNotBlank() }
-                        .joinToString("\n\n"),
-                    // 人格线换掉工程口径；普通对话与定时任务保持原样。
-                    companionPrompt = runProfile.contextProfile == "assistant",
-                ),
+                config = request.config,
                 sessionId = request.effectiveModelSessionId,
                 operationId = request.runId,
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
                 initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,
                 roleplayContext = roleplayContext,
-                runProfile = runProfile,
                 rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,
                 compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
                 onContextSnapshot = { snapshot ->
@@ -589,18 +553,20 @@ internal class AgentRuntimeRunExecutor(
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
-                personaContext = personaContext,
-                extraSystemContext = listOfNotNull(
-                    scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
-                ).joinToString("\n\n"),
+                extraSystemContext = extraSystemContext,
                 toolFilter = scheduledToolFilter,
+                subagentsDigestProvider = {
+                    SubagentSessionStore.formatCompactionDigest(appContext, browserKey)
+                },
+                onForkHistoryProviderReady = { provider ->
+                    forkHistoryProviderRef.set(provider)
+                },
                 toolExecutor = runToolExecutor,
                 images = request.images,
                 history = request.history,
                 runController = runController,
                 skillContext = skillContext,
                 memoryContext = memoryContext,
-                runtimeMemory = runtimeMemory,
                 additionalTools = runTools,
                 executionContext = executor.terminalExecutionContext,
             ) { event ->
@@ -614,60 +580,6 @@ internal class AgentRuntimeRunExecutor(
                 )
             }
             response = completedResponse
-            // 只有「回复里真的说出了这条记忆」才算用到；被注入进上下文不算。
-            // 否则常驻的规矩每轮 +1，last_hit_at 永远新鲜，衰减与最近使用召回都会失效。
-            runCatching {
-                val injected = memoryInjection ?: return@runCatching
-                val used = MemoryUsageJudge.usedIds(injected.injection.items, completedResponse.content)
-                if (used.isNotEmpty()) runBlocking { injected.repository.recordUsage(used) }
-            }
-            // 人格只在助理入口、且只在这一轮真的是对话时生长。
-            // 压缩与改写也会走到这里，不能算「聊了一句」，否则每天会被悄悄喂进一堆空回合。
-            if (runProfile === AgentRunProfile.ASSISTANT && request.operation == AgentRuntimeWire.OP_CHAT) {
-                runCatching {
-                    val now = System.currentTimeMillis()
-                    PersonaSessionBuffer.checkDrift(PERSONA_SCOPE)
-                    val longSession = PersonaSessionBuffer.noteTurn(now)
-                    val batch = PersonaSessionBuffer.recordReply(PERSONA_SCOPE, completedResponse.content, now)
-                    runBlocking {
-                        val dao = PersonaDatabase.get(appContext).personaDao()
-                        val persona = PersonaRepository(dao)
-                        persona.log("chat.user", request.prompt.take(60), conversationId)
-                        persona.log("chat.assistant", completedResponse.content.take(60), conversationId)
-                        // 记下「助理这条线在用」，后台推进靠它判断该不该动。
-                        persona.updateLife { life, _ -> life.copy(lastAssistantAt = now) }
-                        if (batch != null) persona.learnExpressions(batch, PERSONA_SCOPE, now)
-                        if (longSession) persona.record(PersonaEventKind.LONG_SESSION, "聊了四十多轮")
-                        // 每轮抽取：这轮对它是件事就记下来（心情、关系、进行中的事、记忆）。
-                        // 失败一律吞掉——记忆是加分项，不能拖累回复。
-                        runCatching {
-                            val threads = dao.activeThreads(8).map { it.title }
-                            val ops = withTimeoutOrNull(DIGEST_TIMEOUT_MS) {
-                                PersonaDigestClient(request.config, controller = runController)
-                                    .extract(request.prompt, completedResponse.content, threads)
-                            } ?: return@runCatching
-                            if (ops.isEmpty) return@runCatching
-                            PersonaDigestService(dao, persona).apply(ops, conversationId)
-                            persona.learnReaction(ops.reaction)
-                            PersonaMemoryBridge(
-                                MemoryRepository.forScope(appContext, runProfile.memoryScope),
-                            ).apply(ops.memories)
-                        }
-                        // 后台推进：整理 / 读点东西。放独立线程，不拖住这一轮的收尾。
-                        kotlin.concurrent.thread(name = "persona-tick", isDaemon = true) {
-                            runCatching {
-                                runBlocking {
-                                    PersonaTick.create(request.config, dao, appContext).run()
-                                }
-                            }
-                        }
-                    }
-                }.onFailure { throwable ->
-                    AndroidAgentLogger.warnThrottled("persona_learn_failed") {
-                        "Persona learning skipped: type=${throwable.safeLogType()}"
-                    }
-                }
-            }
             AgentRuntimeWire.RunResult(
                 runId = request.runId,
                 ok = true,
@@ -730,7 +642,6 @@ internal class AgentRuntimeRunExecutor(
             runCatching { toolExecutor?.close() }
             runCatching { guiRun?.close() }
             runCatching { browserBinding?.close() }
-            runSpan.finish()
         }
 
         if (cancelled && session.isTerminal) {
@@ -815,11 +726,6 @@ internal class AgentRuntimeRunExecutor(
     }
 
     companion object {
-        private const val PERSONA_SCOPE = "assistant"
-
-        /** 每轮抽取最多等这么久；超时就当这轮没东西可记，不拖住回复。 */
-        private const val DIGEST_TIMEOUT_MS = 25_000L
-
         internal fun supportsHistoryTool(operation: String): Boolean =
             operation == AgentRuntimeWire.OP_CHAT || operation == AgentRuntimeWire.OP_COMPACT
 
@@ -850,46 +756,4 @@ internal class AgentRuntimeRunExecutor(
             }
         }
     }
-}
-
-/**
- * 记忆注入的单一入口：条目库优先，迁移完成前回落到 Markdown 快照。
- *
- * 回落顺序不能反——条目库已有内容时说明迁移跑过，此时再看 Markdown
- * 会把两份数据混着注入，模型看到互相矛盾的记忆。
- */
-private class InjectedMemory(
-    val injection: MemoryInjection,
-    val repository: MemoryRepository,
-)
-
-/**
- * 记忆注入的单一入口：条目库优先，迁移完成前回落到 Markdown 快照。
- *
- * 回落顺序不能反——条目库已有内容时说明迁移跑过，此时再看 Markdown
- * 会把两份数据混着注入，模型看到互相矛盾的记忆。
- *
- * 返回注入结果与它用的仓储，run 结束后拿回复判定「实际使用」，
- * 注入本身不记命中。
- */
-private fun injectedOrMarkdown(
-    appContext: Context,
-    conversationId: String?,
-    scope: String,
-    contextWindow: Int?,
-    query: String?,
-    markdown: () -> AgentMemorySnapshot,
-): InjectedMemory = runBlocking {
-    val repository = MemoryRepository.forScope(appContext, scope)
-    val injection = MemoryInjectionBuilder.build(repository, contextWindow, query)
-    if (injection.hasContent) {
-        return@runBlocking InjectedMemory(injection, repository)
-    }
-    InjectedMemory(
-        injection = MemoryInjection(
-            context = ConversationMemoryPins.contextFor(conversationId, markdown(), contextWindow),
-            items = emptyList(),
-        ),
-        repository = repository,
-    )
 }

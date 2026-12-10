@@ -2,12 +2,12 @@ package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -38,12 +38,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -51,12 +45,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
-import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
-import io.github.mangi.eta.ui.markdown.rich.DocumentRevisionStore
-import io.github.mangi.eta.ui.markdown.rich.InteractiveFormStateStore
-import io.github.mangi.eta.ui.markdown.rich.LocalRichMarkdownHost
-import io.github.mangi.eta.ui.markdown.rich.RichMarkdownInteractionHost
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,8 +58,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -105,7 +94,6 @@ import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.branchMessageOutline
 import io.github.mangi.eta.ui.model.latestContextUsage
-import io.github.mangi.eta.agent.plugin.model.PendingPluginInstall
 import io.github.mangi.eta.ui.components.SpeechAutoReadAloud
 import io.github.mangi.eta.ui.components.SpeechPlaybackHost
 import kotlinx.coroutines.CancellationException
@@ -123,15 +111,24 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.glassPress
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.Rocket
+import top.yukonga.miuix.kmp.icon.symbol.Scan
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import kotlin.math.exp
 import kotlin.math.min
 import io.github.mangi.eta.ui.components.CharacterAvatar
-import io.github.mangi.eta.ui.components.plugin.PluginInstallConfirmCard
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
 import io.github.mangi.eta.ui.components.LocalRoleplayChat
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
@@ -195,10 +192,8 @@ internal fun AgentChatBody(
     onHistoryViewportChanged: (Boolean) -> Unit = {},
     isDrawerOpen: Boolean = false,
     topInset: Dp = 0.dp,
-    pendingPluginInstall: PendingPluginInstall? = null,
-    pendingPluginInstallBusy: Boolean = false,
-    onConfirmPluginInstall: (String) -> Unit = {},
-    onDismissPluginInstall: (String) -> Unit = {},
+    emptyContent: (@Composable (Modifier) -> Unit)? = null,
+    inputPlaceholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val visibleMessages = remember(messages, messageEdit?.targetMessageId, messageEdit?.preserveFollowingMessages) {
@@ -257,34 +252,13 @@ internal fun AgentChatBody(
         }
     }
 
-    // 富渲染交互宿主：表单提交与文档回写都走这里，刻意不碰状态层与数据库。
-    // richDraftText 非空时优先于外部 input 显示，提交后清空交还给外部同步。
-    val richRevisionStore = remember { DocumentRevisionStore() }
-    val richFormStateStore = remember { InteractiveFormStateStore() }
-    var richDraftText by remember { mutableStateOf<String?>(null) }
-    var richDraftVersion by remember { mutableIntStateOf(0) }
-    val richMarkdownHost = remember(richRevisionStore, richFormStateStore) {
-        RichMarkdownInteractionHost(
-            onSendPrompt = { prompt ->
-                richDraftText = null
-                onSubmit(prompt)
-            },
-            onFillInput = { draft ->
-                richDraftText = draft
-                richDraftVersion += 1
-            },
-            revisionStore = richRevisionStore,
-            formStateStore = richFormStateStore,
-        )
-    }
-
     SpeechPlaybackHost {
         SpeechAutoReadAloud(messages = messages, isStreaming = isStreaming)
         AgentChatScaffold(
             visibleMessages = visibleMessages,
             hasMessages = visibleMessages.isNotEmpty() || hasEarlierMessages,
             scrollState = scrollState,
-            input = richDraftText ?: input,
+            input = input,
             modelPickerState = modelPickerState,
             isCompacting = isCompacting,
             isBranching = isBranching,
@@ -296,15 +270,13 @@ internal fun AgentChatBody(
             pendingImages = pendingImages,
             pendingFileReferences = pendingFileReferences,
             queuedMessages = queuedMessages,
-            inputSyncVersion = if (richDraftText != null) richDraftVersion else inputSyncVersion,
+            inputSyncVersion = inputSyncVersion,
             focusInputOnSync = focusInputOnSync,
             messageEdit = messageEdit,
-            richMarkdownHost = richMarkdownHost,
             showEmptySuggestions = !isKeyboardVisible,
             keepBottomAnchored = keepBottomAnchored,
             onBottomAnchorChanged = { keepBottomAnchored = it },
             onSubmit = { text ->
-                richDraftText = null
                 sentFromKeyboard = true
                 // 发送即重新锚定底部：用户从历史上方直接发送时，同帧内 isStreaming 与
                 // 新消息一起到位，立即回到底部并恢复后续的流式平滑跟底。
@@ -349,10 +321,8 @@ internal fun AgentChatBody(
             onLoadEarlierMessages = onLoadEarlierMessages,
             onHistoryViewportChanged = onHistoryViewportChanged,
             topInset = topInset,
-            pendingPluginInstall = pendingPluginInstall,
-            pendingPluginInstallBusy = pendingPluginInstallBusy,
-            onConfirmPluginInstall = onConfirmPluginInstall,
-            onDismissPluginInstall = onDismissPluginInstall,
+            emptyContent = emptyContent,
+            inputPlaceholderOverride = inputPlaceholderOverride,
             modifier = modifier,
         )
     }
@@ -379,7 +349,6 @@ private fun AgentChatScaffold(
     inputSyncVersion: Int,
     focusInputOnSync: Boolean,
     messageEdit: MessageEditUiState?,
-    richMarkdownHost: RichMarkdownInteractionHost,
     showEmptySuggestions: Boolean,
     keepBottomAnchored: Boolean,
     onBottomAnchorChanged: (Boolean) -> Unit,
@@ -415,16 +384,11 @@ private fun AgentChatScaffold(
     onLoadEarlierMessages: () -> Unit,
     onHistoryViewportChanged: (Boolean) -> Unit,
     topInset: Dp,
-    pendingPluginInstall: PendingPluginInstall? = null,
-    pendingPluginInstallBusy: Boolean = false,
-    onConfirmPluginInstall: (String) -> Unit = {},
-    onDismissPluginInstall: (String) -> Unit = {},
+    emptyContent: (@Composable (Modifier) -> Unit)? = null,
+    inputPlaceholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val chatBackdrop = rememberGlassBackdrop()
-    val activeTaskSnapshot = remember(visibleMessages, isStreaming) {
-        if (!isStreaming) null else extractCurrentTurnTaskListSnapshot(visibleMessages)
-    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -438,7 +402,6 @@ private fun AgentChatScaffold(
         bottomBar = {
             AgentChatBottomBar(
                 input = input,
-                activeTaskSnapshot = activeTaskSnapshot,
                 imeAvoidanceEnabled = !isDrawerOpen,
                 isCompacting = isCompacting,
                 contextUsage = contextUsage,
@@ -469,6 +432,7 @@ private fun AgentChatScaffold(
                 onAttachFilePath = onAttachFilePath,
                 onRemoveFileReference = onRemoveFileReference,
                 onCancelMessageEdit = onCancelMessageEdit,
+                placeholderOverride = inputPlaceholderOverride,
             )
         },
     ) { innerPadding ->
@@ -479,15 +443,19 @@ private fun AgentChatScaffold(
                 .captureGlassBackdrop(chatBackdrop),
         ) {
             if (!hasMessages) {
-                EmptyChatState(
-                    showSuggestions = showEmptySuggestions,
-                    onSuggestionClick = onSuggestionClick,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = topInset, bottom = bottomPadding),
-                )
+                val emptyModifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topInset, bottom = bottomPadding)
+                if (emptyContent != null) {
+                    emptyContent(emptyModifier)
+                } else {
+                    EmptyChatState(
+                        showSuggestions = showEmptySuggestions,
+                        onSuggestionClick = onSuggestionClick,
+                        modifier = emptyModifier,
+                    )
+                }
             } else {
-                CompositionLocalProvider(LocalRichMarkdownHost provides richMarkdownHost) {
                 AgentConversationMessages(
                     visibleMessages = visibleMessages,
                     scrollState = scrollState,
@@ -513,13 +481,8 @@ private fun AgentChatScaffold(
                     historyLoadState = historyLoadState,
                     onLoadEarlierMessages = onLoadEarlierMessages,
                     onHistoryViewportChanged = onHistoryViewportChanged,
-                    pendingPluginInstall = pendingPluginInstall,
-                    pendingPluginInstallBusy = pendingPluginInstallBusy,
-                    onConfirmPluginInstall = onConfirmPluginInstall,
-                    onDismissPluginInstall = onDismissPluginInstall,
                     modifier = Modifier.fillMaxSize(),
                 )
-                }
             }
         }
     }
@@ -553,10 +516,6 @@ internal fun AgentConversationMessages(
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     onLoadEarlierMessages: () -> Unit = {},
     onHistoryViewportChanged: (Boolean) -> Unit = {},
-    pendingPluginInstall: PendingPluginInstall? = null,
-    pendingPluginInstallBusy: Boolean = false,
-    onConfirmPluginInstall: (String) -> Unit = {},
-    onDismissPluginInstall: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // 上一版条目只作复用比对，不参与组合观察。
@@ -914,16 +873,6 @@ internal fun AgentConversationMessages(
                         }
                     }
                 }
-                pendingPluginInstall?.let { install ->
-                    item(key = "plugin_install_confirm") {
-                        PluginInstallConfirmCard(
-                            pending = install,
-                            busy = pendingPluginInstallBusy,
-                            onConfirm = { onConfirmPluginInstall(install.stagingId) },
-                            onDismiss = { onDismissPluginInstall(install.stagingId) },
-                        )
-                    }
-                }
                 item(key = ChatBottomSentinelKey) {
                     Spacer(
                         modifier = Modifier
@@ -933,14 +882,33 @@ internal fun AgentConversationMessages(
                 }
             }
 
-            AnimatedVisibility(
-                visible = !keepBottomAnchored && !isAtBottom,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomInset + 8.dp),
-                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.82f),
-                exit = fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.86f),
-            ) {
+            val showScrollToBottom = !keepBottomAnchored && !isAtBottom
+            val scrollButtonTransition = updateTransition(
+                targetState = showScrollToBottom,
+                label = "scrollToBottomButton",
+            )
+            val scrollButtonAlpha = scrollButtonTransition.animateFloat(
+                transitionSpec = { if (targetState) tween(160) else tween(100) },
+                label = "scrollToBottomAlpha",
+            ) { visible -> if (visible) 1f else 0f }
+            val scrollButtonScale = scrollButtonTransition.animateFloat(
+                transitionSpec = { if (targetState) tween(180) else tween(120) },
+                label = "scrollToBottomScale",
+            ) { visible -> if (visible) 1f else 0.84f }
+
+            if (scrollButtonTransition.currentState || scrollButtonTransition.targetState) {
+                val shadow = GlassShadows.Regular
+                val shadowOutsets = remember(shadow) {
+                    val reach = (shadow.radius / GlassDefaults.SourceDensity).dp
+                    val offsetX = (shadow.offsetX / GlassDefaults.SourceDensity).dp
+                    val offsetY = (shadow.offsetY / GlassDefaults.SourceDensity).dp
+                    LayerOutsets(
+                        left = (reach - offsetX).coerceAtLeast(0.dp),
+                        top = (reach - offsetY).coerceAtLeast(0.dp),
+                        right = (reach + offsetX).coerceAtLeast(0.dp),
+                        bottom = (reach + offsetY).coerceAtLeast(0.dp),
+                    )
+                }
                 val scrollToBottom: () -> Unit = {
                     suppressAutoReanchor = false
                     onBottomAnchorChanged(true)
@@ -948,13 +916,24 @@ internal fun AgentConversationMessages(
                         scrollState.animateScrollToItem(bottomItemIndex)
                     }
                 }
+                // 淡入淡出期间离屏层需通过 outsets 扩出阴影边界，避免 GlassShadows.Regular 被裁出方形四边。
                 GlassIconButton(
                     onClick = scrollToBottom,
                     backdrop = messagesBackdrop,
+                    shadow = shadow,
                     size = 40.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomInset + 8.dp)
+                        .graphicsLayer {
+                            alpha = scrollButtonAlpha.value
+                            scaleX = scrollButtonScale.value
+                            scaleY = scrollButtonScale.value
+                            outsets = shadowOutsets
+                        },
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ArrowDownward,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
                         contentDescription = stringResource(R.string.ui_back_to_bottom_32282e),
                         modifier = Modifier.size(18.dp),
                         tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f),
@@ -1102,10 +1081,9 @@ internal fun resolveFinalResultMessageIds(
 }
 
 @Composable
-private fun AgentChatBottomBar(
+internal fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
     input: String,
-    activeTaskSnapshot: TaskListSnapshot?,
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
@@ -1135,6 +1113,7 @@ private fun AgentChatBottomBar(
     onAttachFilePath: (String) -> Unit,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
+    placeholderOverride: String? = null,
 ) {
     val surface = MiuixTheme.colorScheme.surface
     val bottomBarInsets = rememberFloatingBottomBarInsets(
@@ -1165,14 +1144,6 @@ private fun AgentChatBottomBar(
                 .windowInsetsPadding(bottomBarInsets)
                 .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
         ) {
-            activeTaskSnapshot?.let { snapshot ->
-                LiveTaskProgressBar(
-                    snapshot = snapshot,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                )
-            }
             AgentChatInputBar(
                 input = input,
                 isCompacting = isCompacting,
@@ -1206,22 +1177,11 @@ private fun AgentChatBottomBar(
                 onRemoveFileReference = onRemoveFileReference,
                 onCancelMessageEdit = onCancelMessageEdit,
                 glassBackdrop = glassBackdrop,
+                placeholderOverride = placeholderOverride,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
     }
-}
-
-private fun extractCurrentTurnTaskListSnapshot(
-    messages: List<AgentChatMessageUi>,
-): TaskListSnapshot? {
-    val lastUserIndex = messages.indexOfLast { it is UserMessageUi }
-    for (i in messages.lastIndex downTo (lastUserIndex + 1).coerceAtLeast(0)) {
-        val tool = messages[i] as? ToolActivityMessageUi ?: continue
-        if (tool.toolName != AgentTaskListToolCatalog.TOOL_NAME) continue
-        TaskListSnapshot.decode(tool.command)?.let { return it }
-    }
-    return null
 }
 
 private const val BOTTOM_FOLLOW_RESPONSE_SECONDS = 0.085f
@@ -1272,22 +1232,22 @@ private fun EmptyChatState(
     val suggestions = listOf(
         SuggestionItem(
             title = stringResource(R.string.ui_analyze_current_screen_ebf08f),
-            icon = Icons.Rounded.DocumentScanner,
+            icon = MiuixIcons.Symbol.Scan,
             prompt = stringResource(R.string.suggestion_analyze_screen_prompt),
         ),
         SuggestionItem(
             title = stringResource(R.string.ui_open_wechat_6b2c28),
-            icon = Icons.Rounded.RocketLaunch,
+            icon = MiuixIcons.Symbol.Rocket,
             prompt = stringResource(R.string.suggestion_open_wechat_prompt),
         ),
         SuggestionItem(
             title = stringResource(R.string.ui_browse_the_web_da7afb),
-            icon = Icons.Rounded.Language,
+            icon = MiuixIcons.Symbol.GlobalVpn,
             prompt = stringResource(R.string.suggestion_browse_web_prompt),
         ),
         SuggestionItem(
             title = stringResource(R.string.ui_check_memory_pressure_2d9600),
-            icon = Icons.Rounded.Terminal,
+            icon = MiuixIcons.Symbol.Computer,
             prompt = stringResource(R.string.suggestion_memory_pressure_prompt),
         ),
     )
@@ -1415,7 +1375,7 @@ private fun SuggestionCard(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = item.icon,
+                painter = rememberSymbolPainter(item.icon),
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
                 tint = MiuixTheme.colorScheme.primary,
@@ -1437,6 +1397,6 @@ private fun SuggestionCard(
 
 private data class SuggestionItem(
     val title: String,
-    val icon: ImageVector,
+    val icon: VariableSymbol,
     val prompt: String,
 )

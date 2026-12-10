@@ -1,7 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import java.util.Locale
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -68,18 +68,18 @@ internal object AgentMicroCompactor {
     private val EDIT_TOOL_NAMES = setOf("edit_file", "write_file")
 
     fun prune(
-        messages: JSONArray,
+        messages: MutableList<AgentMessage>,
         systemCount: Int,
         usedTokens: Int?,
         contextWindow: Int,
     ): Result {
         if (usedTokens == null) return Result(false, 0, 0, 0, "no_usage")
-        if (messages.length() <= systemCount) return Result(false, 0, 0, 0, "no_history")
+        if (messages.size <= systemCount) return Result(false, 0, 0, 0, "no_history")
 
         val triggerAt = minOf((contextWindow * MIN_USAGE_RATIO).toInt(), ABSOLUTE_TRIGGER_TOKENS)
         if (usedTokens < triggerAt) return Result(false, 0, 0, 0, "below_trigger")
 
-        val history = (systemCount until messages.length()).map { messages.getJSONObject(it) }
+        val history = messages.subList(systemCount, messages.size).toList()
         val cutoff = findCutoff(history)
         if (cutoff <= 0) return Result(false, 0, 0, cutoff, "no_safe_cutoff")
 
@@ -92,20 +92,20 @@ internal object AgentMicroCompactor {
 
         for (index in 0 until cutoff) {
             val message = history[index]
-            val content = message.opt("content")
-            val isTool = message.optString("role") == "tool"
-            val toolCallId = message.optString("tool_call_id")
-            val hasImage = contentHasImage(content)
+            val toolResult = message as? AgentMessage.ToolResult
+            val isTool = toolResult != null
+            val toolCallId = toolResult?.toolCallId.orEmpty()
+            val hasImage = contentHasImage(message)
             if (!isTool && !hasImage) continue
 
             // 模型正在拿它做精确编辑：清掉等于把下一步逼去 shell 试探。
             if (isTool && toolCallId.isNotEmpty() && toolCallId in inUse) continue
 
-            val textTokens = estimateTokens(contentText(content))
+            val textTokens = estimateTokens(contentText(message))
             val toolTokens = if (isTool) textTokens + argumentsTokens(calls[toolCallId]) else 0
             val placeholder = when {
                 isTool && toolTokens >= MIN_CONTENT_TOKENS ->
-                    toolPlaceholder(calls[toolCallId], toolCallId, superseded[toolCallId], contentChars(content))
+                    toolPlaceholder(calls[toolCallId], toolCallId, superseded[toolCallId], contentChars(message))
                 hasImage -> "[截图已省略 · 需要时重新截图]"
                 else -> null
             } ?: continue
@@ -115,7 +115,7 @@ internal object AgentMicroCompactor {
             } else {
                 (toolTokens - estimateTokens(placeholder)).coerceAtLeast(0)
             }
-            reclaimedChars += contentChars(content) - placeholder.length
+            reclaimedChars += contentChars(message) - placeholder.length
             reclaimedTokens += savedTokens
             replacements += (systemCount + index) to placeholder
         }
@@ -130,14 +130,29 @@ internal object AgentMicroCompactor {
         }
 
         for ((messageIndex, placeholder) in replacements) {
-            messages.getJSONObject(messageIndex).put("content", placeholder)
+            messages[messageIndex] = withPlaceholder(messages[messageIndex], placeholder)
         }
         return Result(true, reclaimedChars, reclaimedTokens, cutoff, "applied")
     }
 
+    /**
+     * 补齐内容占位符：工具结果只换文本并丢掉随附图片，图片消息整体塌成一条纯文本，
+     * 其余字段（tool_call_id、messageId、屏幕上下文）一概不动。
+     */
+    private fun withPlaceholder(message: AgentMessage, placeholder: String): AgentMessage = when (message) {
+        is AgentMessage.ToolResult -> message.copy(content = placeholder, images = emptyList())
+        is AgentMessage.User -> message.copy(
+            parts = listOf(AgentUserContentPart.Text(placeholder)),
+            structuredContent = false,
+        )
+        is AgentMessage.Assistant,
+        is AgentMessage.System,
+        -> message
+    }
+
     /** 工具结果占位符：保留工具名与丢失的规模，Read 额外带上文件路径。 */
     private fun toolPlaceholder(
-        call: ToolCallRef?,
+        call: AgentModelClient.ToolCall?,
         toolCallId: String,
         supersededPaths: List<String>?,
         chars: Int,
@@ -162,7 +177,7 @@ internal object AgentMicroCompactor {
      * 从后往前保留最近窗口，再在窗口之前找最近的安全切点。
      * 找不到切点（会切断工具链或切在 user 之后）就不压缩。
      */
-    private fun findCutoff(history: List<JSONObject>): Int {
+    private fun findCutoff(history: List<AgentMessage>): Int {
         var keptTokens = 0
         var kept = 0
         var index = history.size - 1
@@ -185,12 +200,12 @@ internal object AgentMicroCompactor {
      * write_file 指向它，并且切点落在两者之间。按读取位置从新到旧最多保护
      * [READS_IN_USE_KEPT] 条，单条超过 [READ_IN_USE_MAX_TOKENS] 不保护。
      */
-    private fun findReadsInUse(history: List<JSONObject>, cutoff: Int): Set<String> {
+    private fun findReadsInUse(history: List<AgentMessage>, cutoff: Int): Set<String> {
         val latestRead = LinkedHashMap<String, ReadRef>()
         val editedAfter = mutableMapOf<String, Int>()
         history.forEachIndexed { index, message ->
-            if (message.optString("role") != "assistant") return@forEachIndexed
-            AgentConversationCodec.parseToolCalls(message).forEach { call ->
+            val assistant = message as? AgentMessage.Assistant ?: return@forEachIndexed
+            assistant.toolCalls.forEach { call ->
                 val paths = pathsOf(call.name, call.argumentsJson)
                 if (paths.isEmpty()) return@forEach
                 when (call.name) {
@@ -206,7 +221,7 @@ internal object AgentMicroCompactor {
         for ((_, read) in candidates) {
             if (kept.size >= READS_IN_USE_KEPT) break
             val result = history.firstOrNull {
-                it.optString("role") == "tool" && it.optString("tool_call_id") == read.toolCallId
+                it is AgentMessage.ToolResult && it.toolCallId == read.toolCallId
             } ?: continue
             if (estimateTokens(result.toString()) <= READ_IN_USE_MAX_TOKENS) kept += read.toolCallId
         }
@@ -214,12 +229,12 @@ internal object AgentMicroCompactor {
     }
 
     /** 同一路径被重复读取时，切点之前的那次读取已过期：toolCallId -> 覆盖的路径。 */
-    private fun findSupersededPaths(history: List<JSONObject>, cutoff: Int): Map<String, List<String>> {
+    private fun findSupersededPaths(history: List<AgentMessage>, cutoff: Int): Map<String, List<String>> {
         val latest = mutableMapOf<String, ReadRef>()
         val superseded = linkedMapOf<String, MutableList<String>>()
         history.forEachIndexed { index, message ->
-            if (message.optString("role") != "assistant") return@forEachIndexed
-            AgentConversationCodec.parseToolCalls(message).forEach { call ->
+            val assistant = message as? AgentMessage.Assistant ?: return@forEachIndexed
+            assistant.toolCalls.forEach { call ->
                 if (call.name != READ_TOOL) return@forEach
                 pathsOf(call.name, call.argumentsJson).forEach { path ->
                     val previous = latest[path]
@@ -236,19 +251,13 @@ internal object AgentMicroCompactor {
 
     private data class ReadRef(val toolCallId: String, val index: Int)
 
-    private data class ToolCallRef(
-        val name: String,
-        val argumentsJson: String,
-    ) {
-        fun paths(): List<String> = pathsOf(name, argumentsJson)
-    }
+    private fun AgentModelClient.ToolCall.paths(): List<String> = pathsOf(name, argumentsJson)
 
-    private fun toolCallsById(history: List<JSONObject>): Map<String, ToolCallRef> {
-        val calls = mutableMapOf<String, ToolCallRef>()
+    private fun toolCallsById(history: List<AgentMessage>): Map<String, AgentModelClient.ToolCall> {
+        val calls = mutableMapOf<String, AgentModelClient.ToolCall>()
         history.forEach { message ->
-            AgentConversationCodec.parseToolCalls(message).forEach { call ->
-                calls[call.id] = ToolCallRef(call.name, call.argumentsJson)
-            }
+            val assistant = message as? AgentMessage.Assistant ?: return@forEach
+            assistant.toolCalls.forEach { calls[it.id] = it }
         }
         return calls
     }
@@ -261,43 +270,47 @@ internal object AgentMicroCompactor {
         return if (path.isBlank()) emptyList() else listOf(path)
     }
 
-    private fun argumentsTokens(call: ToolCallRef?): Int =
+    private fun argumentsTokens(call: AgentModelClient.ToolCall?): Int =
         if (call == null) 0 else estimateTokens(call.argumentsJson)
 
-    private fun contentHasImage(content: Any?): Boolean = when (content) {
-        is JSONArray -> (0 until content.length()).any { index ->
-            val part = content.optJSONObject(index) ?: return@any false
-            part.optString("type") in setOf("image_url", "image", "input_image")
-        }
-        is String -> content.contains(DATA_URL_PREFIX)
-        else -> false
-    }
-
-    private fun contentChars(content: Any?): Int = when (content) {
-        is String -> content.length
-        is JSONArray -> (0 until content.length()).sumOf { index ->
-            val part = content.optJSONObject(index) ?: return@sumOf 0
-            when (part.optString("type")) {
-                "text", "input_text" -> part.optString("text").length
-                "image_url", "image", "input_image" -> part.toString().length
-                else -> 0
+    private fun contentHasImage(message: AgentMessage): Boolean = when (message) {
+        is AgentMessage.User -> message.parts.any { part ->
+            when (part) {
+                is AgentUserContentPart.Image -> true
+                is AgentUserContentPart.Text -> part.text.contains(DATA_URL_PREFIX)
             }
         }
-        else -> 0
+        is AgentMessage.ToolResult ->
+            message.images.isNotEmpty() || message.content.contains(DATA_URL_PREFIX)
+        is AgentMessage.Assistant,
+        is AgentMessage.System,
+        -> false
     }
 
-    private fun contentText(content: Any?): String = when (content) {
-        is String -> content
-        is JSONArray -> buildString {
-            for (index in 0 until content.length()) {
-                val part = content.optJSONObject(index) ?: continue
-                when (part.optString("type")) {
-                    "text", "input_text" -> append(part.optString("text"))
-                    "image_url", "image", "input_image" -> append(DATA_URL_PREFIX)
+    private fun contentChars(message: AgentMessage): Int = when (message) {
+        is AgentMessage.User -> message.parts.sumOf { part ->
+            when (part) {
+                is AgentUserContentPart.Text -> part.text.length
+                is AgentUserContentPart.Image -> part.reference.length
+            }
+        }
+        is AgentMessage.ToolResult -> message.content.length
+        is AgentMessage.Assistant -> message.textContent.length
+        is AgentMessage.System -> message.content.length
+    }
+
+    private fun contentText(message: AgentMessage): String = when (message) {
+        is AgentMessage.User -> buildString {
+            message.parts.forEach { part ->
+                when (part) {
+                    is AgentUserContentPart.Text -> append(part.text)
+                    is AgentUserContentPart.Image -> append(DATA_URL_PREFIX)
                 }
             }
         }
-        else -> ""
+        is AgentMessage.ToolResult -> message.content
+        is AgentMessage.Assistant -> message.textContent
+        is AgentMessage.System -> message.content
     }
 
     /**

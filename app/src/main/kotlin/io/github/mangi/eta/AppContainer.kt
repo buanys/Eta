@@ -12,8 +12,6 @@ import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.McpServerRepository
-import io.github.mangi.eta.data.repository.PersonaRepository
-import io.github.mangi.eta.data.db.PersonaDatabase
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.core.trace.TraceSinks
 import io.github.mangi.eta.data.db.EtaDatabase
@@ -72,9 +70,6 @@ internal class AppContainer(
             MemoryMigration.migrateIfNeeded(appContext)
             // 归档：失效超期的清理一次，别留一堆已经不成立的条目占着 active。
             MemoryMaintenance.run(appContext)
-            // 人格：剪掉又轻又久没命中的表达，事件表也只留最近若干条。
-            PersonaRepository(PersonaDatabase.get(appContext).personaDao())
-                .pruneExpressions(System.currentTimeMillis())
         }
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)

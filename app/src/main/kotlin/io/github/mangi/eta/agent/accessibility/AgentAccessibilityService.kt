@@ -78,7 +78,6 @@ class AgentAccessibilityService : AccessibilityService() {
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         instance = this
         // 这个进程被 system_server 后端钩住保活，正好当人格的心跳源。
-        io.github.mangi.eta.agent.persona.PersonaWatchdog.start(this, mainHandler)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
