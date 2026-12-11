@@ -490,6 +490,9 @@
   <plurals name="work_summary_tools">
     <item quantity="other">呼叫 %d 個工具</item>
   </plurals>
+  <plurals name="work_summary_recall">
+    <item quantity="other">召回 %d 次</item>
+  </plurals>
   <plurals name="work_summary_failed">
     <item quantity="other">%d 個失敗</item>
   </plurals>

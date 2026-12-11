@@ -517,6 +517,10 @@
     <item quantity="one">%d tool call</item>
     <item quantity="other">%d tool calls</item>
   </plurals>
+  <plurals name="work_summary_recall">
+    <item quantity="one">recalled %d time</item>
+    <item quantity="other">recalled %d times</item>
+  </plurals>
   <plurals name="work_summary_failed">
     <item quantity="one">%d failed</item>
     <item quantity="other">%d failed</item>

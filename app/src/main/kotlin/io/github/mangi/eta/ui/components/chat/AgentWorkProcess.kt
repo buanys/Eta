@@ -221,6 +221,9 @@ private fun workSummaryText(summary: AgentWorkSummary): String {
         if (summary.toolCount > 0) {
             add(pluralStringResource(R.plurals.work_summary_tools, summary.toolCount, summary.toolCount))
         }
+        if (summary.recallCount > 0) {
+            add(pluralStringResource(R.plurals.work_summary_recall, summary.recallCount, summary.recallCount))
+        }
         if (summary.failedCount > 0) {
             add(pluralStringResource(R.plurals.work_summary_failed, summary.failedCount, summary.failedCount))
         }

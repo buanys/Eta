@@ -62,12 +62,17 @@ internal data class AgentWorkSummary(
     val thinkingCount: Int,
     val toolCount: Int,
     val failedCount: Int,
+    val recallCount: Int,
 )
+
+/** 记忆召回是系统行为，不是模型调的工具，统计时要单独算。 */
+private const val MEMORY_RECALL_TOOL = "memory_recall"
 
 internal fun List<AgentChatMessageUi>.workSummary(): AgentWorkSummary = AgentWorkSummary(
     thinkingCount = count { it is ThinkingMessageUi },
-    toolCount = count { it is ToolActivityMessageUi },
+    toolCount = count { it is ToolActivityMessageUi && it.toolName != MEMORY_RECALL_TOOL },
     failedCount = count { it is ToolActivityMessageUi && it.status == ToolActivityStatusUi.Failed },
+    recallCount = count { it is ToolActivityMessageUi && it.toolName == MEMORY_RECALL_TOOL },
 )
 
 /**
