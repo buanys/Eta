@@ -15,9 +15,6 @@ import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.core.trace.TraceSinks
 import io.github.mangi.eta.data.db.EtaDatabase
-import io.github.mangi.eta.agent.memory.MemoryMaintenance
-import io.github.mangi.eta.agent.memory.MemoryMigration
-import io.github.mangi.eta.data.db.MemoryDatabase
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.data.repository.UsageStatsRepository
 import io.github.mangi.eta.data.trace.RoomTraceSink
@@ -63,14 +60,8 @@ internal class AppContainer(
         PredictiveBackController.apply(appContext.applicationInfo, predictiveBackEnabled)
 
         agentMemoryRepository.init(appContext)
-        // 记忆独立成库：启动时打开一次，确保 memory.db 与 FTS5 就位。
-        MemoryDatabase.warmUp(appContext)
-        // Markdown 记忆一次性导入条目库；放后台线程，不阻塞启动。
-        CoroutineScope(Dispatchers.IO).launch {
-            MemoryMigration.migrateIfNeeded(appContext)
-            // 归档：失效超期的清理一次，别留一堆已经不成立的条目占着 active。
-            MemoryMaintenance.run(appContext)
-        }
+        // 记忆：memlocal 引擎，懒加载——第一次召回或写工具用到时才建 session，
+        // 不在这里预热模型，免得拖慢冷启动。设置页有手动预热入口。
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)
         scheduledTaskRepository.init(appContext)

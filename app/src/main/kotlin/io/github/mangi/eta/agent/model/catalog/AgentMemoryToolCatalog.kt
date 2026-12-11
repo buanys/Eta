@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.model.catalog
 
-import io.github.mangi.eta.data.model.MemoryKind
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,8 +20,12 @@ internal object AgentMemoryToolCatalog {
         "memory_confirm",
     )
 
+    /** memlocal 的十二类里，模型能主动写的是这八种长期类型。 */
     private val KIND_ENUM = JSONArray().apply {
-        MemoryKind.entries.forEach { put(it.wire) }
+        listOf(
+            "factual", "episodic", "semantic", "procedural",
+            "social", "spatial", "prospective", "affective",
+        ).forEach { put(it) }
     }
 
     private val SUBJECT_DESCRIPTION =

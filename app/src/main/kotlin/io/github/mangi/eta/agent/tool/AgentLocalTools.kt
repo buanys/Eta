@@ -48,16 +48,7 @@ import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
 import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
-import io.github.mangi.eta.data.model.MemoryClass
-import io.github.mangi.eta.data.model.MemoryDraft
-import io.github.mangi.eta.data.model.MemoryForgetResult
-import io.github.mangi.eta.data.model.MemoryKind
-import io.github.mangi.eta.data.model.MemorySource
-import io.github.mangi.eta.data.model.MemoryUpdateResult
-import io.github.mangi.eta.data.model.MemoryWriteResult
-import io.github.mangi.eta.data.model.memoryClass
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
-import io.github.mangi.eta.data.repository.MemoryRepository
 import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
@@ -439,143 +430,63 @@ internal class AgentLocalTools(
      * 用户在转述自己的事实，标 user、置信度封顶 0.9。这样模型无法把自己的
      * 猜测写成不可动摇的事实——那条路只留给用户确认。
      */
-    private fun memoryTool(name: String, args: JSONObject): String = runBlocking {
-        val repository = MemoryRepository.forScope(context, memoryScope)
-        try {
-            when (name) {
-                "memory_search" -> {
-                    val query = args.optString("query").trim()
-                    if (query.isEmpty()) return@runBlocking errorResult("MEMORY_EMPTY_QUERY", "query 不能为空")
-                    val entries = repository.search(
-                        query = query,
-                        limit = args.optInt("limit", 20),
-                        kind = args.optString("kind").takeIf { it.isNotBlank() }?.let(MemoryKind::fromWire),
-                        subject = args.optString("subject").takeIf { it.isNotBlank() },
-                    )
-                    JSONObject()
-                        .put("ok", true)
-                        .put("count", entries.size)
-                        .put("entries", JSONArray().apply { entries.forEach { put(it.toToolJson()) } })
-                        .toString()
-                }
-                "memory_add" -> {
-                    val kind = MemoryKind.fromWire(args.optString("kind"))
-                    val source = when {
-                        kind == MemoryKind.INFERENCE -> MemorySource.MODEL
-                        // 工具返回的事实不该冒充「用户说的」：来源决定打分权重，
-                        // 也决定冲突时谁该让步。
-                        args.optBoolean("from_tool", false) -> MemorySource.TOOL
-                        else -> MemorySource.USER
-                    }
-                    val confidence = args.optDouble("confidence", defaultConfidence(kind))
-                        .takeIf { !it.isNaN() } ?: defaultConfidence(kind)
-                    val supersedes = args.optJSONArray("supersedes")?.let { array ->
-                        (0 until array.length())
-                            .mapNotNull { array.optString(it).trim().takeIf(String::isNotEmpty) }
-                    }.orEmpty()
-                    // 规矩类只能在处理真实用户消息时记录。没有来源消息就说明这轮
-                    // 不是用户回合（定时任务、工具链），此时「用户说过」无从谈起。
-                    if (kind.memoryClass == MemoryClass.RULE && evidenceMessageId == null) {
-                        return@runBlocking errorResult(
-                            "MEMORY_NEEDS_USER",
-                            "规矩类记忆只能在用户消息回合里记录",
-                        )
-                    }
-                    val result = repository.add(
-                        MemoryDraft(
-                            kind = kind,
-                            subject = args.optString("subject").trim(),
-                            content = args.optString("content").trim(),
-                            confidence = confidence,
-                            source = source,
-                            evidenceId = evidenceMessageId,
-                            supersedes = supersedes,
-                            importance = args.optDouble("importance", Double.NaN).takeIf { !it.isNaN() },
-                            expiresAt = args.optLong("expires_at", 0L).takeIf { it > 0L },
-                            pinned = args.optBoolean("pinned", false),
-                        ),
-                    )
-                    when (result) {
-                        is MemoryWriteResult.Added -> JSONObject()
-                            .put("ok", true).put("action", "added").put("entry", result.entry.toToolJson()).toString()
-                        is MemoryWriteResult.Updated -> JSONObject()
-                            .put("ok", true).put("action", "merged").put("entry", result.entry.toToolJson()).toString()
-                        is MemoryWriteResult.Rejected ->
-                            errorResult("MEMORY_REJECTED", result.reason)
-                    }
-                }
-                "memory_update" -> {
-                    val result = repository.update(
-                        id = args.optString("id"),
-                        expectedRevision = args.optLong("expected_revision", -1),
-                        content = args.optString("content").takeIf { it.isNotBlank() },
-                        confidence = args.optDouble("confidence", Double.NaN).takeIf { !it.isNaN() },
-                        importance = args.optDouble("importance", Double.NaN).takeIf { !it.isNaN() },
-                        actor = MemorySource.MODEL,
-                    )
-                    when (result) {
-                        is MemoryUpdateResult.Ok -> JSONObject()
-                            .put("ok", true).put("entry", result.entry.toToolJson()).toString()
-                        is MemoryUpdateResult.Locked -> errorResult(
-                            "MEMORY_LOCKED",
-                            "这条记忆被用户锁定，只有用户能改",
-                        )
-                        is MemoryUpdateResult.Conflict -> JSONObject()
-                            .put("ok", false)
-                            .put("code", "MEMORY_CONFLICT")
-                            .put("last_actor", result.lastActor)
-                            .put(
-                                "message",
-                                if (result.lastActor == MemorySource.USER.wire) {
-                                    "用户手动改过这条记忆，不要重试覆盖"
-                                } else {
-                                    "已被其他运行修改，可重新读取后再改一次"
-                                },
-                            )
-                            .put("current", result.current.toToolJson())
-                            .toString()
-                        is MemoryUpdateResult.Missing ->
-                            errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
-                    }
-                }
-                "memory_forget" -> {
-                    when (
-                        val result = repository.forget(
-                            id = args.optString("id"),
-                            reason = args.optString("reason", "用户要求删除"),
-                            actor = MemorySource.MODEL,
-                        )
-                    ) {
-                        is MemoryForgetResult.Ok -> JSONObject().put("ok", true).toString()
-                        is MemoryForgetResult.Missing ->
-                            errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
-                        is MemoryForgetResult.Locked ->
-                            errorResult("MEMORY_LOCKED", "这条记忆被用户锁定，只有用户能删")
-                    }
-                }
-                "memory_confirm" -> {
-                    when (val result = repository.confirm(args.optString("id"))) {
-                        is MemoryUpdateResult.Ok -> JSONObject()
-                            .put("ok", true).put("entry", result.entry.toToolJson()).toString()
-                        is MemoryUpdateResult.Missing ->
-                            errorResult("MEMORY_NOT_FOUND", "记忆不存在：${result.id}")
-                        is MemoryUpdateResult.Conflict ->
-                            errorResult("MEMORY_CONFLICT", "记忆已被修改，请重新读取")
-                        is MemoryUpdateResult.Locked ->
-                            errorResult("MEMORY_LOCKED", "这条记忆被用户锁定")
-                    }
-                }
-                else -> errorResult("UNKNOWN_TOOL", "未知记忆工具：$name")
-            }
-        } catch (failure: Exception) {
-            errorResult("MEMORY_FAILED", "记忆操作失败：${failure.javaClass.simpleName}")
+    /**
+     * 记忆五件套。底层全部走 memlocal 引擎（CozoDB + 本地向量），
+     * 和每轮的自动召回是同一个库——不再有第二套 memory.db。
+     */
+    private fun memoryTool(name: String, args: JSONObject): String {
+        val engine = io.github.mangi.eta.agent.memory.MemlocalEngine
+        if (!engine.isOpen && !engine.open(context)) {
+            return errorResult("MEMORY_ENGINE_UNAVAILABLE", "记忆引擎不可用，检查设置里的预热状态")
         }
-    }
+        return when (name) {
+            "memory_search" -> {
+                val query = args.optString("query").trim()
+                if (query.isEmpty()) {
+                    errorResult("MEMORY_EMPTY_QUERY", "query 不能为空")
+                } else {
+                    val outcome = engine.search(query, args.optInt("limit", 5))
+                    if (outcome.success) outcome.content else errorResult("MEMORY_SEARCH_FAILED", outcome.content)
+                }
+            }
 
-    private fun defaultConfidence(kind: MemoryKind): Double = when (kind) {
-        MemoryKind.INFERENCE -> 0.4
-        MemoryKind.TABOO, MemoryKind.AUTHORIZATION -> 1.0
-        else -> 0.8
+            "memory_add", "memory_update" -> {
+                val content = args.optString("content").trim()
+                if (content.isEmpty()) {
+                    errorResult("MEMORY_EMPTY_CONTENT", "content 不能为空")
+                } else {
+                    val outcome = engine.addMemory(
+                        content = content,
+                        type = args.optString("kind").takeIf { it.isNotBlank() } ?: "factual",
+                        confidence = args.optDouble("confidence", 0.9),
+                    )
+                    if (outcome.success) outcome.content else errorResult("MEMORY_WRITE_FAILED", outcome.content)
+                }
+            }
+
+            "memory_confirm" -> {
+                val content = args.optString("content").trim()
+                if (content.isEmpty()) {
+                    errorResult("MEMORY_EMPTY_CONTENT", "content 不能为空")
+                } else {
+                    // 用户亲口确认过的，置信度直接拉满
+                    val outcome = engine.addMemory(content, "factual", 1.0)
+                    if (outcome.success) outcome.content else errorResult("MEMORY_WRITE_FAILED", outcome.content)
+                }
+            }
+
+            "memory_forget" -> {
+                val id = args.optString("id").ifBlank { args.optString("memory_id") }
+                if (id.isBlank()) {
+                    errorResult("MEMORY_MISSING_ID", "需要 id")
+                } else {
+                    val outcome = engine.execute("delete_memory", JSONObject().put("memory_id", id))
+                    if (outcome.success) outcome.content else errorResult("MEMORY_FORGET_FAILED", outcome.content)
+                }
+            }
+
+            else -> errorResult("MEMORY_UNKNOWN_TOOL", "未知记忆工具 $name")
+        }
     }
 
     private fun browserUse(args: JSONObject, toolCallId: String): AgentModelClient.ToolResult {
@@ -703,19 +614,3 @@ internal class AgentLocalTools(
         val MEMORY_WRITE_TOOL_NAMES = setOf("memory_add", "memory_update", "memory_forget", "memory_confirm")
     }
 }
-
-/** 记忆条目对模型暴露的字段。不给 payload，那是我方内部结构。 */
-private fun io.github.mangi.eta.data.model.MemoryEntry.toToolJson(): JSONObject = JSONObject()
-    .put("id", id)
-    .put("kind", kind.wire)
-    .put("subject", subject)
-    .put("content", content)
-    .put("confidence", confidence)
-    .put("importance", importance)
-    .put("expires_at", expiresAt ?: JSONObject.NULL)
-    .put("pinned", pinned != 0)
-    .put("source", source.wire)
-    .put("status", status)
-    .put("revision", revision)
-    .put("valid_to", validTo ?: JSONObject.NULL)
-    .put("superseded_by", supersededBy ?: JSONObject.NULL)
