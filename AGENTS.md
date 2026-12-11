@@ -113,6 +113,32 @@ App / 语音 / 定时
 - 打包后用 `apksigner` 签名，keystore 在 `~/eta-release.jks`。debug 包用 debug keystore，两者不能互相覆盖安装。
 - 真机验证优先于一切静态检查。
 
+### 电脑端（Windows）编译
+
+手机编不动时在 Windows 上编。工具链**不在仓库里**，在 `C:/Users/buan/eta-toolchain/`（JDK 25 + Android SDK + Gradle 9.9.3），`local.properties` 已指向它。
+
+```sh
+export JAVA_HOME="C:/Users/buan/eta-toolchain/jdk"
+/c/Users/buan/eta-toolchain/gradle-9.9.3/bin/gradle \
+  -I build/toolchain/mirrors.init.gradle \
+  -Pandroid.overridePathCheck=true \
+  -Pkotlin.daemon.jvmargs="-Xmx4g" --max-workers=8 \
+  -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g" \
+  :app:assembleDebug
+```
+
+四个必踩的坑（2026-12-11 实测，首次全绿 7m51s）：
+
+| 坑 | 处理 |
+|---|---|
+| 工程路径含中文（`E:/开发项目/Eta`），AGP 9.5.3 直接拒编 | `-Pandroid.overridePathCheck=true`，不要为此挪目录 |
+| `services.gradle.org` SSL 断流、`dl.google.com` 只有 37KB/s | gradle 发行版从 `mirrors.cloud.tencent.com/gradle/` 下；SDK 包从 `mirrors.cloud.tencent.com/AndroidSDK/` 下 zip 手动解压，**别用 sdkmanager**（新 CLI 不认 `SDK_TEST_BASE_URL`） |
+| 依赖慢 | `-I build/toolchain/mirrors.init.gradle` 把阿里云镜像插到 google/mavenCentral 前面；不改 `settings.gradle.kts`，那份手机端也在用 |
+| 缺 SDK 许可 | `sdk/licenses/android-sdk-license` 写三个 hash（24333f8a… / 8933bad1… / d56f5187…）即可，新版 CLI 的 `--licenses` 已失效 |
+
+装的是 `platforms;android-37.2` + `build-tools/37.0.0` 和 `36.0.0`（AGP 默认要 36）+ `platform-tools`。
+**没装 NDK**：`jniLibs` 是预编译 so，`assembleDebug` 不需要它。
+
 ### 已知环境限制
 
 **Robolectric 在这台机器上跑不了**（`UnsatisfiedLinkError`，Termux aarch64 没有 native runtime）。

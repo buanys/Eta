@@ -14,7 +14,7 @@ import java.nio.LongBuffer
  * 三个设计约束：
  * - **懒加载**：第一次 embed 才拷模型、建 session。不 embed 就一分钱不花。
  * - **维度固定 512**：和 memlocal 的 `embedding_dimensions` 对齐。这个值一旦建库就改不了。
- * - **输入输出都归一化**：mean pooling 之后做 L2，余弦相似度就是点积。
+ * - **CLS 池化 + L2**：bge 系列取 [CLS] 位置的隐状态，不做 mean pooling；归一化后余弦就是点积。
  */
 internal object BgeEmbedder {
 
@@ -118,7 +118,7 @@ internal object BgeEmbedder {
                         active.run(inputs).use { result ->
                             @Suppress("UNCHECKED_CAST")
                             val hidden = (result[0].value as Array<Array<FloatArray>>)[0]
-                            meanPoolNormalized(hidden, mask)
+                            clsPoolNormalized(hidden)
                         }
                     }
                 }
@@ -128,27 +128,16 @@ internal object BgeEmbedder {
         }.getOrNull()
     }
 
-    /** 按掩码取平均，再做 L2 归一化。 */
-    private fun meanPoolNormalized(hidden: Array<FloatArray>, mask: LongArray): FloatArray {
-        val dim = hidden[0].size
-        val pooled = FloatArray(dim)
-        var counted = 0
-        for (i in hidden.indices) {
-            if (i >= mask.size || mask[i] == 0L) continue
-            val row = hidden[i]
-            for (d in 0 until dim) pooled[d] += row[d]
-            counted++
-        }
-        if (counted > 0) {
-            for (d in 0 until dim) pooled[d] /= counted.toFloat()
-        }
+    /** 取 [CLS]（第 0 个 token）的隐状态并做 L2 归一化。bge 系列就是这么取句向量的。 */
+    private fun clsPoolNormalized(hidden: Array<FloatArray>): FloatArray {
+        val cls = hidden[0].copyOf()
         var norm = 0.0
-        for (v in pooled) norm += v.toDouble() * v
+        for (v in cls) norm += v.toDouble() * v
         norm = kotlin.math.sqrt(norm)
         if (norm > 1e-8) {
-            for (d in 0 until dim) pooled[d] = (pooled[d] / norm).toFloat()
+            for (d in cls.indices) cls[d] = (cls[d] / norm).toFloat()
         }
-        return pooled
+        return cls
     }
 
     // ── 资源准备 ──
