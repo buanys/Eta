@@ -25,6 +25,9 @@ internal object MemlocalMemoryBridge {
 
     private const val TAG = "MemoryRecall"
 
+    /** 单人使用先固定一个作用域；将来做多角色时，这里换成会话或角色 id。 */
+    private const val SCOPE = "main"
+
     /** 最多召回几条。多了会挤占上下文，也更容易混进无关内容。 */
     private const val RECALL_LIMIT = 6
 
@@ -61,9 +64,18 @@ internal object MemlocalMemoryBridge {
     private fun recall(context: Context, prompt: String): Recall = runCatching {
         if (prompt.isBlank()) return@runCatching Recall(prompt, 0)
         if (!MemlocalEngine.isOpen && !MemlocalEngine.open(context)) return@runCatching Recall(prompt, 0)
-        val outcome = MemlocalEngine.search(prompt, limit = RECALL_LIMIT)
+        // 用 get_context 而不是 search_memory：它一次带回相关记忆和用户画像，
+        // 两段都值得进提示词，分两次调等于把 embedding 算两遍。
+        val outcome = MemlocalEngine.execute(
+            "get_context",
+            JSONObject().apply {
+                put("query", prompt)
+                put("user_id", SCOPE)
+            },
+        )
         if (!outcome.success) return@runCatching Recall(prompt, 0)
-        val results = JSONObject(outcome.content).optJSONArray("results")
+        val payload = JSONObject(outcome.content)
+        val results = payload.optJSONArray("relevant_memories")
             ?: return@runCatching Recall(prompt, 0)
 
         val lines = ArrayList<String>(results.length())
@@ -81,8 +93,14 @@ internal object MemlocalMemoryBridge {
         }
         if (lines.isEmpty()) return@runCatching Recall(prompt, 0)
 
+        val profile = payload.optString("user_profile").trim()
         val composed = buildString {
             append("<recalled_memory>\n")
+            if (profile.isNotEmpty()) {
+                append("用户画像：")
+                append(profile)
+                append('\n')
+            }
             append("以下是长期记忆里按当前问题召回的条目，来自你过去保存并确认过的事实：\n")
             append(lines.joinToString("\n"))
             append("</recalled_memory>\n\n")
