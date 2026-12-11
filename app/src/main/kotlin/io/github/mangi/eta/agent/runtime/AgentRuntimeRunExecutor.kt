@@ -726,6 +726,7 @@ internal class AgentRuntimeRunExecutor(
         runCatching {
             io.github.mangi.eta.agent.memory.MemoryIngestor.schedule(
                 appContext,
+                request.effectiveModelSessionId,
                 completedRequest.history,
                 result.content,
             )

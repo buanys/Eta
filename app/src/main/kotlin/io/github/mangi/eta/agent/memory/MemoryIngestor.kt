@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.memory
 import android.content.Context
 import android.util.Log
 import io.github.mangi.eta.agent.model.provider.AgentModelClient.ConversationMessage
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 把对话喂给记忆引擎。
@@ -24,11 +23,17 @@ internal object MemoryIngestor {
     /** 最多把最近这么多条消息拼进去。 */
     private const val MAX_MESSAGES = 20
 
-    /** 上一轮抽到第几条消息。进程重启归零，靠引擎自己的去重兜底。 */
-    @Volatile
-    private var extractedUpTo: Int = 0
+    /**
+     * 每个会话抽到第几条消息。进程重启归零，靠引擎自己的去重兜底。
+     *
+     * 用 ConcurrentHashMap 而不是单个 Int：多个会话可能同时收尾，
+     * 一个共享的水位会互相覆盖——A 会话抽完把水位推到 20，
+     * B 会话只有 3 条待抽却以为已经抽过了。
+     */
+    private val extractedUpTo = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    private val running = AtomicBoolean(false)
+    /** 正在抽的会话。不同会话可以并行，同一会话不重复起线程。 */
+    private val running = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
      * 记一次抽取。立即返回，真正的活在线程里干。
@@ -36,9 +41,14 @@ internal object MemoryIngestor {
      * @param history run 结束时的完整历史（不含本次回复）
      * @param reply 本次助手回复，拼进待抽文本——它往往才是信息量最大的一段
      */
-    fun schedule(context: Context, history: List<ConversationMessage>, reply: String = "") {
+    fun schedule(
+        context: Context,
+        conversationId: String,
+        history: List<ConversationMessage>,
+        reply: String = "",
+    ) {
         val appContext = context.applicationContext
-        val pending = history.drop(extractedUpTo)
+        val pending = history.drop(extractedUpTo[conversationId] ?: 0)
         if (pending.isEmpty() && reply.isBlank()) return
 
         val transcript = buildTranscript(pending.takeLast(MAX_MESSAGES)).let { base ->
@@ -46,18 +56,18 @@ internal object MemoryIngestor {
         }
         if (transcript.length < MIN_TRANSCRIPT_CHARS) return
 
-        // 上一轮还没跑完就跳过这轮，等下一次机会
-        if (!running.compareAndSet(false, true)) {
-            Log.d(TAG, "上一轮抽取还在跑，跳过")
+        // 同一会话上一轮还没跑完就跳过，等下一次机会
+        if (!running.add(conversationId)) {
+            Log.d(TAG, "会话 $conversationId 上一轮抽取还在跑，跳过")
             return
         }
-        extractedUpTo = history.size
+        extractedUpTo[conversationId] = history.size
 
         Thread({
             try {
                 if (!MemlocalEngine.open(appContext)) {
                     Log.w(TAG, "引擎不可用，这次不抽")
-                    extractedUpTo = 0
+                    extractedUpTo.remove(conversationId)
                     return@Thread
                 }
                 val started = System.currentTimeMillis()
@@ -70,13 +80,13 @@ internal object MemoryIngestor {
                 if (!result.success) {
                     Log.w(TAG, "抽取失败：${result.content.take(200)}")
                     // 失败了退回水位，下一轮重试
-                    extractedUpTo = 0
+                    extractedUpTo.remove(conversationId)
                 }
             } catch (throwable: Throwable) {
                 Log.e(TAG, "抽取异常", throwable)
-                extractedUpTo = 0
+                extractedUpTo.remove(conversationId)
             } finally {
-                running.set(false)
+                running.remove(conversationId)
             }
         }, "memory-ingest").apply { isDaemon = true }.start()
     }
