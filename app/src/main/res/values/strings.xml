@@ -1811,4 +1811,6 @@
     <string name="tool_plugin_stage_install">Stage plugin install</string>
     <string name="tool_plugin_stage_install_desc">Write the plugin into the pending area; it installs only after you tap confirm</string>
     <string name="settings_plugins_summary">Run JavaScript plugins to extend agent abilities</string>
+  <string name="settings_memory_warmup">Memory engine</string>
+  <string name="settings_memory_warmup_summary">Warm up the local embedding model and open the memory database</string>
 </resources>

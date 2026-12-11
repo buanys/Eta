@@ -1681,4 +1681,6 @@
     <string name="tool_plugin_stage_install">準備安裝外掛</string>
     <string name="tool_plugin_stage_install_desc">把外掛寫進待確認區，你點確認之後才真正裝上</string>
     <string name="settings_plugins_summary">執行 JavaScript 外掛，擴展智能體能力</string>
+  <string name="settings_memory_warmup">記憶引擎</string>
+  <string name="settings_memory_warmup_summary">預熱本地向量模型並打開記憶庫</string>
 </resources>

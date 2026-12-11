@@ -1784,4 +1784,6 @@
     <string name="tool_plugin_stage_install">准备安装插件</string>
     <string name="tool_plugin_stage_install_desc">把插件写进待确认区，你点确认之后才真正装上</string>
     <string name="settings_plugins_summary">运行 JavaScript 插件，扩展智能体能力</string>
+  <string name="settings_memory_warmup">记忆引擎</string>
+  <string name="settings_memory_warmup_summary">预热本地向量模型并打开记忆库</string>
 </resources>

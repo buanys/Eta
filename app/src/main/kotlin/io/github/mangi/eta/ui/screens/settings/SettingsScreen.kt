@@ -108,6 +108,8 @@ private fun SettingsPageContent(
     val coroutineScope = rememberCoroutineScope()
     val enhancementHistory = remember(context.applicationContext) { EnhancementSettingsHistory(context) }
     var hasConnectedFramework by remember { mutableStateOf(enhancementHistory.hasConnected) }
+    // 记忆引擎状态：打开它和加载模型都要几百毫秒，所以只在进页面时读一次，点预热后再刷新。
+    var memoryEngineStatus by remember { mutableStateOf(memoryEngineStatusText(context)) }
 
     // 无障碍状态走异步查询，避免首帧进入设置页时在主线程触发同步 Binder IPC。
     var systemStatus by remember {
@@ -492,6 +494,28 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.Plugins) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.Plugins),
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.settings_memory_warmup),
+                    summary = memoryEngineStatus,
+                    onClick = {
+                        memoryEngineStatus = "预热中…"
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val ready = runCatching {
+                                io.github.mangi.eta.agent.memory.MemlocalEngine.open(context) &&
+                                    io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.prepare(context)
+                            }.getOrDefault(false)
+                            val count = io.github.mangi.eta.agent.memory.MemlocalEngine.count()
+                            withContext(Dispatchers.Main) {
+                                memoryEngineStatus = memoryEngineStatusText(context)
+                                Toast.makeText(
+                                    context,
+                                    if (ready) "记忆引擎就绪 · ${count} 条" else "预热失败，检查模型文件是否在位",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                )
             }
         }
 
@@ -875,4 +899,19 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.Workspace,
     AppRoute.Settings,
     -> null
+}
+
+/**
+ * 记忆引擎的一句话状态，给设置页「记忆引擎」那一行用。
+ *
+ * 只读状态，不触发加载——真正的加载在点击预热时发生，且要在后台线程。
+ */
+private fun memoryEngineStatusText(context: Context): String {
+    val engine = io.github.mangi.eta.agent.memory.MemlocalEngine
+    val model = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.state
+    return if (engine.isOpen) {
+        "已打开 · ${engine.count()} 条 · 模型$model"
+    } else {
+        "未打开 · 模型$model"
+    }
 }
