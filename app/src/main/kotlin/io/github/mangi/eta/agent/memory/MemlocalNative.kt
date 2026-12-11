@@ -34,6 +34,13 @@ internal object MemlocalNative {
      */
     external fun executeTool(handle: Long, callJson: String): String?
 
+    /**
+     * 带 LLM 的工具执行。`add_memories` 必须走这条——它要用模型抽取。
+     *
+     * **会阻塞到模型返回**，只能在后台线程调用。
+     */
+    external fun executeToolWithLlm(handle: Long, callJson: String): String?
+
     external fun lastError(): String
 
     /** 加载状态与桥接版本，用于设置页展示和排障。 */

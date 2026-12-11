@@ -65,7 +65,15 @@ internal object MemlocalEngine {
     }
 
     /** 跑一个工具。引擎没开返回失败，不抛异常。 */
-    fun execute(tool: String, arguments: JSONObject): Outcome {
+    fun execute(tool: String, arguments: JSONObject): Outcome = run(tool, arguments, useLlm = false)
+
+    /**
+     * 跑一个需要模型参与的工具。**会阻塞到模型返回，只能在后台线程调**。
+     */
+    fun executeWithLlm(tool: String, arguments: JSONObject): Outcome =
+        run(tool, arguments, useLlm = true)
+
+    private fun run(tool: String, arguments: JSONObject, useLlm: Boolean): Outcome {
         val current = handle
         if (current == 0L) return Outcome(false, "引擎未打开")
         val call = JSONObject().apply {
@@ -73,13 +81,30 @@ internal object MemlocalEngine {
             put("name", tool)
             put("arguments", arguments)
         }
-        val raw = MemlocalNative.executeTool(current, call.toString())
-            ?: return Outcome(false, MemlocalNative.lastError().ifBlank { "executeTool 返回空" })
+        val raw = if (useLlm) {
+            MemlocalNative.executeToolWithLlm(current, call.toString())
+        } else {
+            MemlocalNative.executeTool(current, call.toString())
+        } ?: return Outcome(false, MemlocalNative.lastError().ifBlank { "工具执行返回空" })
         return runCatching {
             val parsed = JSONObject(raw)
             Outcome(parsed.optBoolean("success", false), parsed.optString("content", ""))
         }.getOrElse { Outcome(false, "解析结果失败：${it.message}｜原文=${raw.take(200)}") }
     }
+
+    /**
+     * 从一段对话原文里批量抽取记忆。走 LLM，慢，必须在后台线程调。
+     *
+     * @param preserveSource 是否同时把原文段落存成 episodic，建议开——抽取会丢细节
+     */
+    fun addMemories(text: String, preserveSource: Boolean = true): Outcome =
+        executeWithLlm(
+            "add_memories",
+            JSONObject().apply {
+                put("text", text)
+                if (preserveSource) put("preserve_source", true)
+            },
+        )
 
     // ── 常用动作的薄封装 ──
 

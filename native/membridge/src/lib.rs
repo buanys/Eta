@@ -267,3 +267,94 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_exec
         None => std::ptr::null_mut(),
     }
 }
+
+/// 把 LLM 补全请求转回 Kotlin。只有 `add_memories` 这类要抽取的工具会用到。
+///
+/// 和 `JniEmbedding` 共用一个结构：`JavaVM` 不能 clone，与其想办法复制，
+/// 不如让同一个实例实现两个 trait。
+impl memlocal_core::tools::LlmProvider for JniEmbedding {
+    fn complete(&self, system: &str, user: &str) -> memlocal_core::error::Result<String> {
+        use memlocal_core::error::MemlocalError;
+
+        fn err(msg: impl std::fmt::Display) -> MemlocalError {
+            MemlocalError::Internal(format!("jni llm: {msg}"))
+        }
+
+        let mut env = self.vm.attach_current_thread().map_err(err)?;
+        let jsystem = env.new_string(system).map_err(err)?;
+        let juser = env.new_string(user).map_err(err)?;
+        let value = env
+            .call_static_method(
+                HOST_CLASS,
+                "complete",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    jni::objects::JValue::Object(&jsystem),
+                    jni::objects::JValue::Object(&juser),
+                ],
+            )
+            .map_err(err)?;
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            return Err(err("Kotlin complete 抛了异常"));
+        }
+        let obj = value.l().map_err(err)?;
+        if obj.is_null() {
+            return Err(err("Kotlin complete 返回 null"));
+        }
+        let jtext = jni::objects::JString::from(obj);
+        env.get_string(&jtext)
+            .map(|s| s.into())
+            .map_err(err)
+    }
+}
+
+/// 带 LLM 的工具执行。`add_memories` 必须走这条，否则抽取那一步直接失败。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_executeToolWithLlm(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    call_json: JString,
+) -> jstring {
+    clear_error();
+    if handle == 0 {
+        set_error("engine not open");
+        return std::ptr::null_mut();
+    }
+    let json = match jstring_to_rust(&mut env, &call_json) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return std::ptr::null_mut();
+        }
+    };
+    let vm = match env.get_java_vm() {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(format!("取 JavaVM 失败: {e}"));
+            return std::ptr::null_mut();
+        }
+    };
+
+    let outcome = guarded(move || {
+        let call: memlocal_core::tools::ToolCall =
+            serde_json::from_str(&json).map_err(|e| format!("解析 ToolCall 失败: {e}"))?;
+        let engine = unsafe { &*(handle as *const MemlocalEngine) };
+        let provider = JniEmbedding { vm };
+        let result = engine.execute_tool_with_llm(&call, &provider, &provider);
+        serde_json::to_string(&result).map_err(|e| format!("序列化 ToolResult 失败: {e}"))
+    });
+
+    match outcome {
+        Some(text) => match env.new_string(text) {
+            Ok(s) => s.into_raw(),
+            Err(e) => {
+                set_error(format!("回传结果失败: {e}"));
+                std::ptr::null_mut()
+            }
+        },
+        None => std::ptr::null_mut(),
+    }
+}

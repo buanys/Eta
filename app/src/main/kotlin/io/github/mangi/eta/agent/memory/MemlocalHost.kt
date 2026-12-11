@@ -43,4 +43,18 @@ object MemlocalHost {
         }
         return BgeEmbedder.embed(text)
     }
+
+    /**
+     * memlocal 批量抽取时要模型补全。**会在调用线程上阻塞到模型返回**，
+     * 所以只能从后台线程进来——Rust 那条 `executeTool` 的调用链必须不在主线程。
+     *
+     * 返回 null 表示这次抽取失败，memlocal 会跳过这一批，不影响对话。
+     */
+    @JvmStatic
+    fun complete(system: String, user: String): String? = runCatching {
+        MemoryExtractionClient().completeBlocking(system, user)
+    }.getOrElse {
+        Log.w(TAG, "LLM 抽取失败", it)
+        null
+    }
 }
