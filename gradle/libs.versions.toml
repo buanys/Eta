@@ -23,6 +23,7 @@ desugarJdkLibs = "2.1.5"
 kotlinx-serialization = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 hiddenApiBypass = "6.2"
+onnxruntime = "1.29.0"
 room = "2.8.5"
 sqlite = "2.6.2"
 junit = "4.13.2"
@@ -55,6 +56,7 @@ activity-compose = { group = "androidx.activity", name = "activity-compose", ver
 intellij-markdown = { group = "org.jetbrains", name = "markdown", version.ref = "intellijMarkdown" }
 ratex-android = { group = "io.github.erweixin", name = "ratex-android", version.ref = "ratex" }
 hidden-api-bypass = { group = "org.lsposed.hiddenapibypass", name = "hiddenapibypass", version.ref = "hiddenApiBypass" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntime" }
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }

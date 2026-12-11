@@ -38,6 +38,33 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         container = AppContainer(this).also(AppContainer::initialize)
         McpServerHostSettingsRepository.init(this)
         XposedServiceHelper.registerListener(this)
+        // TEMP-PROBE：验证 bge 本地推理，验证完删除
+        Thread {
+            val ctx = applicationContext
+            val ok = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.prepare(ctx)
+            if (!ok) {
+                android.util.Log.i("EmbedProbe", "加载失败：${io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.state}")
+                return@Thread
+            }
+            val passage = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.embed("老大喜欢喝冰美式，不加糖")
+            val query = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.embed("我喜欢喝什么", instruction = true)
+            val unrelated = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.embed("明天要下雨", instruction = true)
+            fun cos(a: FloatArray?, b: FloatArray?): Double {
+                if (a == null || b == null || a.size != b.size) return -1.0
+                var dot = 0.0
+                var na = 0.0
+                var nb = 0.0
+                for (i in a.indices) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
+                return dot / (kotlin.math.sqrt(na) * kotlin.math.sqrt(nb))
+            }
+            val norm = passage?.let { p -> kotlin.math.sqrt(p.sumOf { v -> v.toDouble() * v }) }
+            android.util.Log.i(
+                "EmbedProbe",
+                "维度=${passage?.size} norm=${"%.3f".format(norm)} " +
+                    "相关=${"%.3f".format(cos(passage, query))} 无关=${"%.3f".format(cos(passage, unrelated))} " +
+                    "前3=${passage?.take(3)?.joinToString { "%.3f".format(it) }}",
+            )
+        }.start()
     }
 
     override fun onTrimMemory(level: Int) {
