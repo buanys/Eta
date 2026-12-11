@@ -28,6 +28,12 @@ internal object MemlocalNative {
 
     external fun memoryCount(handle: Long): Int
 
+    /**
+     * 执行一个工具调用。[callJson] 是 `ToolCall` 的 JSON，返回 `ToolResult` 的 JSON，
+     * 失败返回 null（错误在 [lastError]）。
+     */
+    external fun executeTool(handle: Long, callJson: String): String?
+
     external fun lastError(): String
 
     /** 加载状态与桥接版本，用于设置页展示和排障。 */

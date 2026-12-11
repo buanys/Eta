@@ -152,3 +152,118 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_last
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+// ───────────────────────── 工具执行 ─────────────────────────
+
+/// Kotlin 侧实现的宿主回调类。路径改了这里也要改。
+const HOST_CLASS: &str = "io/github/mangi/eta/agent/memory/MemlocalHost";
+
+/// 把 embedding 请求转回 Kotlin。memlocal 每写一条记忆、每次检索都会调它。
+struct JniEmbedding {
+    vm: jni::JavaVM,
+}
+
+impl JniEmbedding {
+    /// 取 Kotlin 回的浮点数组。null 或异常都当失败。
+    fn read_floats(
+        env: &mut JNIEnv,
+        value: jni::objects::JValueOwned,
+    ) -> memlocal_core::error::Result<Vec<f32>> {
+        fn err(msg: impl std::fmt::Display) -> memlocal_core::error::MemlocalError {
+            memlocal_core::error::MemlocalError::Internal(format!("jni embed: {msg}"))
+        }
+
+        let obj = value.l().map_err(err)?;
+        if obj.is_null() {
+            return Err(err("Kotlin embed 返回 null"));
+        }
+        let array = jni::objects::JPrimitiveArray::<jni::sys::jfloat>::from(obj);
+        let len = env.get_array_length(&array).map_err(err)? as usize;
+        if len == 0 {
+            return Err(err("Kotlin embed 返回空数组"));
+        }
+        let mut buffer = vec![0f32; len];
+        env.get_float_array_region(&array, 0, &mut buffer).map_err(err)?;
+        Ok(buffer)
+    }
+}
+
+impl memlocal_core::tools::EmbeddingProvider for JniEmbedding {
+    fn embed_one(&self, text: &str) -> memlocal_core::error::Result<Vec<f32>> {
+        use memlocal_core::error::MemlocalError;
+
+        fn err(msg: impl std::fmt::Display) -> MemlocalError {
+            MemlocalError::Internal(format!("jni embed: {msg}"))
+        }
+
+        let mut env = self.vm.attach_current_thread().map_err(err)?;
+        let jtext = env.new_string(text).map_err(err)?;
+        let value = env
+            .call_static_method(
+                HOST_CLASS,
+                "embed",
+                "(Ljava/lang/String;)[F",
+                &[jni::objects::JValue::Object(&jtext)],
+            )
+            .map_err(err)?;
+        // Kotlin 侧抛异常时必须先清掉，否则后续 JNI 调用全会被它带崩
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            return Err(err("Kotlin embed 抛了异常"));
+        }
+        Self::read_floats(&mut env, value)
+    }
+}
+
+/// 执行一个工具调用。入参是 `ToolCall` 的 JSON，返回 `ToolResult` 的 JSON。
+///
+/// 目前只接 embedding provider，不带 LLM——够 `add_memory` / `search_memory` /
+/// `get_memories` / `delete_memory` 这批用。`add_memories` 需要 LLM，留给下一轮。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_executeTool(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    call_json: JString,
+) -> jstring {
+    clear_error();
+    if handle == 0 {
+        set_error("engine not open");
+        return std::ptr::null_mut();
+    }
+    let json = match jstring_to_rust(&mut env, &call_json) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return std::ptr::null_mut();
+        }
+    };
+    let vm = match env.get_java_vm() {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(format!("取 JavaVM 失败: {e}"));
+            return std::ptr::null_mut();
+        }
+    };
+
+    let outcome = guarded(move || {
+        let call: memlocal_core::tools::ToolCall =
+            serde_json::from_str(&json).map_err(|e| format!("解析 ToolCall 失败: {e}"))?;
+        let engine = unsafe { &*(handle as *const MemlocalEngine) };
+        let provider = JniEmbedding { vm };
+        let result = engine.execute_tool(&call, &provider);
+        serde_json::to_string(&result).map_err(|e| format!("序列化 ToolResult 失败: {e}"))
+    });
+
+    match outcome {
+        Some(text) => match env.new_string(text) {
+            Ok(s) => s.into_raw(),
+            Err(e) => {
+                set_error(format!("回传结果失败: {e}"));
+                std::ptr::null_mut()
+            }
+        },
+        None => std::ptr::null_mut(),
+    }
+}

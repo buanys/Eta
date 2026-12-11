@@ -1,0 +1,121 @@
+package io.github.mangi.eta.agent.memory
+
+import android.content.Context
+import android.util.Log
+import io.github.mangi.eta.agent.memory.embedding.BgeEmbedder
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * memlocal 引擎的 Kotlin 门面。
+ *
+ * 只做三件事：管句柄、拼工具调用、把结果解出来。所有记忆逻辑都在 Rust 那边。
+ *
+ * 线程模型：句柄用 `@Synchronized` 保护；工具调用本身不加锁，Rust 侧有自己的并发控制。
+ */
+internal object MemlocalEngine {
+
+    private const val TAG = "MemlocalEngine"
+    private const val DB_DIR = "memlocal"
+    private const val DB_NAME = "memory.db"
+
+    @Volatile
+    private var handle: Long = 0
+
+    private val callSeq = AtomicLong(0)
+
+    val isOpen: Boolean get() = handle != 0L
+
+    /** 一次工具调用的结果。`content` 就是 Rust 侧 `ToolResult.content` 原文。 */
+    data class Outcome(val success: Boolean, val content: String) {
+        fun asLog(): String = if (success) content else "失败：$content"
+    }
+
+    /**
+     * 打开引擎。已打开直接返回 true。
+     * 失败不抛异常——记忆功能降级，调用方按 [isOpen] 判断。
+     */
+    @Synchronized
+    fun open(context: Context): Boolean {
+        if (handle != 0L) return true
+        if (!MemlocalNative.available) {
+            Log.w(TAG, "so 未加载，记忆功能不可用")
+            return false
+        }
+        MemlocalHost.attach(context)
+        val dir = File(context.filesDir, DB_DIR).apply { mkdirs() }
+        val dbPath = File(dir, DB_NAME).absolutePath
+        val opened = MemlocalNative.open(dbPath, BgeEmbedder.DIMENSION)
+        if (opened == 0L) {
+            Log.e(TAG, "打开记忆库失败：${MemlocalNative.lastError()}")
+            return false
+        }
+        handle = opened
+        Log.i(TAG, "记忆库已打开：$dbPath")
+        return true
+    }
+
+    @Synchronized
+    fun close() {
+        val current = handle
+        if (current == 0L) return
+        handle = 0
+        MemlocalNative.close(current)
+    }
+
+    /** 跑一个工具。引擎没开返回失败，不抛异常。 */
+    fun execute(tool: String, arguments: JSONObject): Outcome {
+        val current = handle
+        if (current == 0L) return Outcome(false, "引擎未打开")
+        val call = JSONObject().apply {
+            put("id", "eta-${callSeq.incrementAndGet()}")
+            put("name", tool)
+            put("arguments", arguments)
+        }
+        val raw = MemlocalNative.executeTool(current, call.toString())
+            ?: return Outcome(false, MemlocalNative.lastError().ifBlank { "executeTool 返回空" })
+        return runCatching {
+            val parsed = JSONObject(raw)
+            Outcome(parsed.optBoolean("success", false), parsed.optString("content", ""))
+        }.getOrElse { Outcome(false, "解析结果失败：${it.message}｜原文=${raw.take(200)}") }
+    }
+
+    // ── 常用动作的薄封装 ──
+
+    /**
+     * 存一条记忆。
+     *
+     * @param type 十二类之一：factual / episodic / semantic / procedural / social /
+     *   spatial / prospective / affective。默认 factual。
+     */
+    fun addMemory(
+        content: String,
+        type: String = "factual",
+        confidence: Double = 0.9,
+    ): Outcome = execute(
+        "add_memory",
+        JSONObject().apply {
+            put("content", content)
+            put("memory_type", type)
+            put("confidence", confidence)
+        },
+    )
+
+    /** 检索。[mode] 可选 semantic / text / graph / hybrid，默认 hybrid。 */
+    fun search(query: String, limit: Int = 5, mode: String = "hybrid"): Outcome = execute(
+        "search_memory",
+        JSONObject().apply {
+            put("query", query)
+            put("limit", limit)
+            put("mode", mode)
+        },
+    )
+
+    /** 当前条数。引擎没开返回 -1。 */
+    fun count(): Int {
+        val current = handle
+        if (current == 0L) return -1
+        return MemlocalNative.memoryCount(current)
+    }
+}
