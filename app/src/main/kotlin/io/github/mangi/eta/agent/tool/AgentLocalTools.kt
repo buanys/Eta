@@ -48,7 +48,6 @@ import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
 import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
-import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
@@ -85,7 +84,7 @@ internal class AgentLocalTools(
         Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS)
     },
     private val memoryToolsEnabled: () -> Boolean = {
-        runBlocking { AgentMemoryRepository.isEnabled() }
+        io.github.mangi.eta.agent.memory.MemlocalNative.available
     },
     private val memoryWritable: Boolean = true,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },

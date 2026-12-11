@@ -8,7 +8,6 @@ import io.github.mangi.eta.agent.voice.asr.SpeechOssUpload
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.datastore.SettingsDataStore
-import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.data.repository.McpServerRepository
@@ -40,7 +39,6 @@ internal class AppContainer(
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val appearanceSettingsRepository: AppearanceSettingsRepository = AppearanceSettingsRepository
-    val agentMemoryRepository: AgentMemoryRepository = AgentMemoryRepository
     val providerRepository: ProviderRepository = ProviderRepository
     val mcpServerRepository: McpServerRepository = McpServerRepository
     val scheduledTaskRepository: ScheduledTaskRepository = ScheduledTaskRepository
@@ -59,7 +57,6 @@ internal class AppContainer(
         }
         PredictiveBackController.apply(appContext.applicationInfo, predictiveBackEnabled)
 
-        agentMemoryRepository.init(appContext)
         // 记忆：memlocal 引擎，懒加载——第一次召回或写工具用到时才建 session，
         // 不在这里预热模型，免得拖慢冷启动。设置页有手动预热入口。
         providerRepository.init(appContext)

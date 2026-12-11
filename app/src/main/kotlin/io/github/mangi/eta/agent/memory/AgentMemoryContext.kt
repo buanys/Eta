@@ -25,16 +25,6 @@ internal data class AgentMemoryContext(
 }
 
 internal object AgentMemoryContextBuilder {
-    fun empty(contextWindow: Int?): AgentMemoryContext = build(
-        snapshot = AgentMemorySnapshot(
-            content = "",
-            revision = EMPTY_SHA256,
-            byteSize = 0,
-            lineCount = 0,
-        ),
-        contextWindow = contextWindow,
-    )
-
     fun build(
         snapshot: AgentMemorySnapshot,
         contextWindow: Int?,
@@ -56,12 +46,6 @@ internal object AgentMemoryContextBuilder {
         )
     }
 
-    fun coreBudgetChars(contextWindow: Int?): Int {
-        val resolvedWindow = contextWindow?.takeIf { it > 0 } ?: DEFAULT_CONTEXT_WINDOW
-        return (resolvedWindow / CONTEXT_WINDOW_DIVISOR)
-            .coerceIn(MIN_CORE_CHARS, MAX_CORE_CHARS)
-    }
-
     private fun extractCore(content: String): String {
         if (content.isEmpty()) return ""
         val lines = content.split('\n')
@@ -75,6 +59,29 @@ internal object AgentMemoryContextBuilder {
 
     private val HEADING = Regex("^#{1,2}\\s+.+$")
     private const val CORE_HEADING = "# 核心记忆"
+
+    /**
+     * 「启用但内容为空」的上下文。
+     *
+     * MEMORY.md 快照下线后，系统提示里只剩「怎么用召回块」的说明，
+     * 不再携带那份和召回块打架的旧快照。
+     */
+    fun empty(contextWindow: Int?): AgentMemoryContext = AgentMemoryContext(
+        enabled = true,
+        revision = "",
+        byteSize = 0,
+        coreContent = "",
+        coreTruncated = false,
+        headingIndex = "",
+        coreBudgetChars = coreBudgetChars(contextWindow),
+    )
+
+    fun coreBudgetChars(contextWindow: Int?): Int {
+        val resolvedWindow = contextWindow?.takeIf { it > 0 } ?: DEFAULT_CONTEXT_WINDOW
+        return (resolvedWindow / CONTEXT_WINDOW_DIVISOR)
+            .coerceIn(MIN_CORE_CHARS, MAX_CORE_CHARS)
+    }
+
     /** 窗口未知时用于按比例分配记忆、世界书等注入预算的保守基准，不参与压缩判定。 */
     const val DEFAULT_CONTEXT_WINDOW = 128_000
     private const val CONTEXT_WINDOW_DIVISOR = 16

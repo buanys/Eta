@@ -16,7 +16,6 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
-import io.github.mangi.eta.agent.memory.ConversationMemoryPins
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.project.ProjectRunContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
@@ -45,7 +44,6 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
-import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import java.util.concurrent.atomic.AtomicReference
@@ -131,7 +129,8 @@ internal class AgentRuntimeRunExecutor(
                 installedSkills = skillIndexService.listInstalledSkills()
                     .filter { SkillCompatibilityChecker.evaluate(it).available },
             )
-            val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
+            // 记忆是否可用，看 memlocal 的 so 有没有加载成功
+            val memoryEnabled = io.github.mangi.eta.agent.memory.MemlocalNative.available
             val uiPayload = request.handoff
                 ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
                 ?.let { AgentUiHandoffPayload.from(it.payload) }
@@ -169,22 +168,14 @@ internal class AgentRuntimeRunExecutor(
             }
             val characterMemoryTools = roleplayContext?.let { roleplay ->
                 CharacterMemoryTools(appContext, roleplay.characterId) {
-                    runBlocking { AgentMemoryRepository.isEnabled() }
+                    io.github.mangi.eta.agent.memory.MemlocalNative.available
                 }
             }
+            // MEMORY.md 快照已下线，记忆全走 <recalled_memory>。
+            // 这里给一个「启用但内容为空」的上下文：系统提示里关于怎么用记忆的说明还在，
+            // 但不再塞进那份和召回块打架的旧快照。
             val memoryContext = if (memoryEnabled) {
-                runCatching {
-                    ConversationMemoryPins.contextFor(
-                        conversationId = conversationId,
-                        snapshot = AgentMemoryRepository.snapshot(),
-                        contextWindow = request.config.contextWindow,
-                    )
-                }.getOrElse { throwable ->
-                    AndroidAgentLogger.warnThrottled("agent_memory_context_failed") {
-                        "Agent memory context unavailable: type=${throwable.safeLogType()}"
-                    }
-                    AgentMemoryContextBuilder.empty(request.config.contextWindow)
-                }
+                AgentMemoryContextBuilder.empty(request.config.contextWindow)
             } else {
                 AgentMemoryContext.DISABLED
             }
@@ -248,7 +239,7 @@ internal class AgentRuntimeRunExecutor(
                         currentPermissions().deviceSensitiveActionTools
                 },
                 memoryToolsEnabled = {
-                    runBlocking { AgentMemoryRepository.isEnabled() }
+                    io.github.mangi.eta.agent.memory.MemlocalNative.available
                 },
                 memoryWritable = roleplayContext == null,
                 screenshotExcludedPackages = {
@@ -538,11 +529,6 @@ internal class AgentRuntimeRunExecutor(
                         characterMemoryTools.execute(call)
                     }
                 } else routingExecutor.execute(call).also { result ->
-                    if (call.name == "memory_add" || call.name == "memory_update") {
-                        runCatching { JSONObject(result.content) }.getOrNull()
-                            ?.takeIf { it.optBoolean("ok") || it.optBoolean("success") }
-                            ?.let { ConversationMemoryPins.recordOwnWrite(conversationId, it.optString("revision")) }
-                    }
                 }
             }
             // 记忆召回：结果拼进当轮用户消息，同时发一对工具事件让界面上看得见。
@@ -597,7 +583,6 @@ internal class AgentRuntimeRunExecutor(
                 compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
                 onContextSnapshot = { snapshot ->
                     // 压缩会把历史里的记忆写入摘要掉，下一轮需要重新注入最新记忆。
-                    ConversationMemoryPins.forget(conversationId)
                     val committed = snapshot.copy(operationId = request.runId)
                     AgentRunCheckpointStore.saveContext(appContext, request.runId, committed)
                     session.updateContext(committed)
@@ -649,7 +634,6 @@ internal class AgentRuntimeRunExecutor(
             )
         } catch (throwable: Throwable) {
             // 失败时历史是否完整落盘不确定，放弃固定的记忆快照；记忆未变时重新注入的内容逐字节相同。
-            ConversationMemoryPins.forget(memoryConversationId)
             cancelled = runController.isCancelled || throwable is AgentRunCancelledException
             val modelFailure = throwable as? AgentModelExecutionException
             val message = if (cancelled) {

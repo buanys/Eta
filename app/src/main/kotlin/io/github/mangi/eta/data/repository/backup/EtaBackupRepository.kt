@@ -30,7 +30,6 @@ import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import java.io.InputStream
 import java.io.OutputStream
-import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterRepository
 import io.github.mangi.eta.data.repository.ProviderCredentialRepository
@@ -97,7 +96,8 @@ internal object EtaBackupRepository {
                     val providers = database.providerDao().providers().map {
                         EtaBackupProvider(it.provider.withoutOAuthSecrets(), it.models)
                     }
-                    val memory = AgentMemoryRepository.snapshot().content
+                    // MEMORY.md 已下线，现实记忆在 memlocal 的库里（单独打包）
+                    val memory = ""
                     val projects = database.projectDao().projects()
                     writer.value("format", String.serializer(), EtaBackupDocument.FORMAT)
                     writer.value("schemaVersion", Int.serializer(), EtaBackupDocument.SCHEMA_VERSION)
@@ -163,7 +163,7 @@ internal object EtaBackupRepository {
                 val summary = EtaBackupValidation.validate(staged)
                 val document = staged.header
                 val database = EtaDatabase.get(appContext)
-                val previousMemory = AgentMemoryRepository.snapshot().content
+                val previousMemory = ""
                 val previousRoleMemories = document.roleplay?.assets.orEmpty().associate {
                     it.characterId to CharacterMemoryRepository.snapshot(appContext, it.characterId).content
                 }
@@ -227,15 +227,11 @@ internal object EtaBackupRepository {
                             phase = "restore_memory"
                             cancellation.ensureActive()
                             memoryWriteStarted = true
-                            AgentMemoryRepository.replaceAll(document.memoryMd)
                             document.roleplay?.let { CharacterBackupTransfer.restoreMemories(appContext, it) }
                             cancellation.ensureActive()
                         }
                     } catch (failure: Throwable) {
                         if (memoryWriteStarted) {
-                            try { AgentMemoryRepository.replaceAll(previousMemory) } catch (restoreFailure: Throwable) {
-                                failure.addSuppressed(restoreFailure)
-                            }
                             previousRoleMemories.forEach { (id, content) ->
                                 try { CharacterMemoryRepository.replaceAll(appContext, id, content) } catch (restoreFailure: Throwable) {
                                     failure.addSuppressed(restoreFailure)

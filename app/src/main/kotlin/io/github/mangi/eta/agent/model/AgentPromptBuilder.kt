@@ -227,24 +227,8 @@ internal object AgentPromptBuilder {
             } else {
                 appendLine("这是用户的现实记忆，在角色会话中只读；剧情记忆使用 character_memory_get / character_memory_write。")
             }
-            // 快照在会话内保持不变，以免记忆写入后系统提示变化导致历史缓存失效。
-            appendLine("以下 <memory_core> 是本会话开始时整理的长期笔记快照，会话内不变；它与召回块冲突时以召回块为准。")
-            appendLine("revision=${context.revision} | bytes=${context.byteSize} | core_budget_chars=${context.coreBudgetChars}")
-            if (context.coreContent.isNotBlank()) {
-                appendLine()
-                appendLine("<memory_core>")
-                appendLine(context.coreContent)
-                if (context.coreTruncated) {
-                    appendLine("[核心记忆超出自动注入预算，需要更多细节时用 memory_search 检索]")
-                }
-                appendLine("</memory_core>")
-            }
-            if (context.headingIndex.isNotBlank()) {
-                appendLine()
-                appendLine("<memory_headings>")
-                appendLine(context.headingIndex)
-                appendLine("</memory_headings>")
-            }
+            // 旧的 MEMORY.md 快照不再注入：它和召回块是两份互不相通的数据，
+            // 一起喂给模型只会互相打架。历史笔记已经迁进 memlocal。
         }.trim()
         return AgentMessage.system(body)
     }
