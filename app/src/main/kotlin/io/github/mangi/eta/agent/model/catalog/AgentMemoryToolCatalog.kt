@@ -48,11 +48,15 @@ internal object AgentMemoryToolCatalog {
      */
     private fun remindTool() = AgentToolSchema.function(
         name = "memory_remind",
-        description = "给未来的自己留一条提醒（prospective memory）。" +
-            "用户说「下周三提醒我」「下次聊到 X 时提醒我」「等我买电脑的时候提醒我」时用。" +
-            "trigger_type 四选一：time_based（到某个时间点）、topic_mention（聊到某个词）、" +
-            "user_presence（用户再次出现时）、semantic_match（语义上相关时）。" +
-            "trigger_condition 要写具体：time_based 写成可解析的时间，其余写成关键词或一句话条件。",
+        description = "给未来的自己留一条提醒（prospective memory）。用户说「下周三提醒我」「下次聊到 X 时提醒我」时用。\n" +
+            "**系统没有定时器**：提醒不会到点主动弹出，只会在你下次对话时按条件检查一次。\n" +
+            "**time_based 必须写 RFC3339 绝对时间**，例如 2026-12-13T09:00:00+08:00。" +
+            "写「明天」「下周三」这类相对说法会被拒绝——算之前先调 get_current_context 拿到今天的日期，" +
+            "自己推算出具体时间点再填。\n" +
+            "trigger_type 四选一：time_based（到点后用户下次说话时提醒）、" +
+            "topic_mention（用户提到某个词时）、user_presence（用户再次出现时）、" +
+            "semantic_match（语义相关时，当前退化为关键词匹配）。\n" +
+            "trigger_condition：time_based 填 RFC3339 时间串，其余填关键词或一句话条件。",
         parameters = JSONObject()
             .put("type", "object")
             .put(

@@ -487,11 +487,30 @@ internal class AgentLocalTools(
 
             "memory_remind" -> {
                 val content = args.optString("content").trim()
-                if (content.isEmpty()) {
-                    errorResult("MEMORY_EMPTY_CONTENT", "content 不能为空")
-                } else {
-                    val outcome = engine.execute("add_reminder", args)
-                    if (outcome.success) outcome.content else errorResult("MEMORY_REMIND_FAILED", outcome.content)
+                val triggerType = args.optString("trigger_type").trim()
+                val condition = args.optString("trigger_condition").trim()
+                // 系统没有定时器，time_based 全靠这次比对时间点。写成「明天」这种
+                // 相对说法解析不了，那条提醒会永久静默——所以在这里直接拒掉。
+                val unparsableTime = triggerType == "time_based" && runCatching {
+                    java.time.OffsetDateTime.parse(condition)
+                }.isFailure
+                when {
+                    content.isEmpty() -> errorResult("MEMORY_EMPTY_CONTENT", "content 不能为空")
+                    unparsableTime -> errorResult(
+                        "MEMORY_BAD_TIME",
+                        "time_based 的 trigger_condition 必须是 RFC3339 绝对时间，例如 " +
+                            "2026-12-13T09:00:00+08:00。当前值「$condition」解析失败。\n" +
+                            "先调 get_current_context 拿到今天日期，推算成具体时间点再重试；" +
+                            "不要写「明天」「下周三」这类相对说法——系统没有定时器，只有绝对时间才会被检查到。",
+                    )
+                    else -> {
+                        val outcome = engine.execute("add_reminder", args)
+                        if (outcome.success) {
+                            outcome.content
+                        } else {
+                            errorResult("MEMORY_REMIND_FAILED", outcome.content)
+                        }
+                    }
                 }
             }
 
