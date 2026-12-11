@@ -36,9 +36,22 @@ internal class AgentMemoryStore(
                     if (!MemlocalEngine.open(appContext)) {
                         return@runCatching Triple(false, 0, "")
                     }
-                    val block = MemlocalEngine.execute("get_context", org.json.JSONObject())
-                        .takeIf { it.success }?.content.orEmpty()
-                    Triple(true, MemlocalEngine.count(), block)
+                    // get_context 的 query 是必填，这里要列全部条目，用 get_memories。
+                    val outcome = MemlocalEngine.execute(
+                        "get_memories",
+                        org.json.JSONObject().put("limit", 200),
+                    )
+                    val array = if (outcome.success) {
+                        org.json.JSONObject(outcome.content).optJSONArray("memories")
+                    } else {
+                        null
+                    }
+                    val lines = (0 until (array?.length() ?: 0)).mapNotNull { i ->
+                        val item = array!!.optJSONObject(i) ?: return@mapNotNull null
+                        val text = item.optString("content").trim()
+                        if (text.isEmpty()) null else "· $text"
+                    }
+                    Triple(true, MemlocalEngine.count(), lines.joinToString("\n"))
                 }.getOrElse { throwable ->
                     Log.w("AgentMemoryStore", "读取记忆失败", throwable)
                     Triple(false, 0, "")
