@@ -41,9 +41,12 @@ internal object AgentMemoryToolCatalog {
     private fun searchTool() = AgentToolSchema.function(
         name = "memory_search",
         description = "Search long-term memory by keyword. Returns entries with kind, confidence, source and validity. " +
-            "Call it when the user refers to something you should already know, or before answering questions about them. " +
-            "query is required and takes a concrete word from the user's own phrasing — an empty query is rejected and costs a round. " +
-            "Search first whenever you need an entry id for update, forget or supersedes.",
+            "IMPORTANT: a <recalled_memory> block is already injected before every turn with the entries deemed most " +
+            "relevant — read that first and use it directly if it answers the question. " +
+            "Only call this tool when the injected block clearly misses what you need, or when you need a stable " +
+            "entry id for update, forget or supersedes. " +
+            "Do not repeat the same query twice; one search per distinct keyword is enough. " +
+            "query is required and takes a concrete word from the user's own phrasing — an empty query is rejected and costs a round.",
         parameters = JSONObject()
             .put("type", "object")
             .put(

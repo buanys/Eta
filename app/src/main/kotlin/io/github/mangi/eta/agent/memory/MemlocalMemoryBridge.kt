@@ -83,6 +83,7 @@ internal object MemlocalMemoryBridge {
 
         val composed = buildString {
             append("<recalled_memory>\n")
+            append("以下是长期记忆里按当前问题召回的条目，来自你过去保存并确认过的事实：\n")
             append(lines.joinToString("\n"))
             append("</recalled_memory>\n\n")
             append(prompt)

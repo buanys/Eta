@@ -538,9 +538,9 @@ internal class AgentRuntimeRunExecutor(
                         characterMemoryTools.execute(call)
                     }
                 } else routingExecutor.execute(call).also { result ->
-                    if (call.name == "memory_write") {
+                    if (call.name == "memory_add" || call.name == "memory_update") {
                         runCatching { JSONObject(result.content) }.getOrNull()
-                            ?.takeIf { it.optBoolean("ok") }
+                            ?.takeIf { it.optBoolean("ok") || it.optBoolean("success") }
                             ?.let { ConversationMemoryPins.recordOwnWrite(conversationId, it.optString("revision")) }
                     }
                 }
