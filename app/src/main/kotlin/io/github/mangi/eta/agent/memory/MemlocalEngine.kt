@@ -20,6 +20,9 @@ internal object MemlocalEngine {
     private const val DB_DIR = "memlocal"
     private const val DB_NAME = "memory.db"
 
+    /** 单人使用先固定一个作用域；多角色时按会话或角色区分。 */
+    const val DEFAULT_SCOPE = "main"
+
     @Volatile
     private var handle: Long = 0
 
@@ -118,12 +121,14 @@ internal object MemlocalEngine {
         content: String,
         type: String = "factual",
         confidence: Double = 0.9,
+        userId: String = DEFAULT_SCOPE,
     ): Outcome = execute(
         "add_memory",
         JSONObject().apply {
             put("content", content)
             put("memory_type", type)
             put("confidence", confidence)
+            put("user_id", userId)
         },
     )
 
@@ -136,6 +141,13 @@ internal object MemlocalEngine {
             put("mode", mode)
         },
     )
+
+    /** 一轮分层召回，返回已组装好的上下文块。引擎没开返回 null。 */
+    fun prepareContext(query: String, userId: String = DEFAULT_SCOPE, maxResults: Int = 6): String? {
+        val current = handle
+        if (current == 0L) return null
+        return MemlocalNative.prepareContext(current, query, userId, maxResults)
+    }
 
     /** 当前条数。引擎没开返回 -1。 */
     fun count(): Int {

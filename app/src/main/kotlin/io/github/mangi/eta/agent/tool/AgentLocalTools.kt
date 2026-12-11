@@ -458,6 +458,7 @@ internal class AgentLocalTools(
                         content = content,
                         type = args.optString("kind").takeIf { it.isNotBlank() } ?: "factual",
                         confidence = args.optDouble("confidence", 0.9),
+                        userId = io.github.mangi.eta.agent.memory.MemlocalEngine.DEFAULT_SCOPE,
                     )
                     if (outcome.success) outcome.content else errorResult("MEMORY_WRITE_FAILED", outcome.content)
                 }

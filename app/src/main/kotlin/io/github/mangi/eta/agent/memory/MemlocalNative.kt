@@ -41,6 +41,19 @@ internal object MemlocalNative {
      */
     external fun executeToolWithLlm(handle: Long, callJson: String): String?
 
+    /**
+     * 一轮完整召回，返回已分层的上下文块（触发提醒 / 画像 / 关键词命中 /
+     * 三元组 / 证据 / 原始片段 / 会话摘要 / 重要 / 补充 / 聚焦）。
+     *
+     * 比 `executeTool("get_context")` 多那些层。失败返回 null。
+     */
+    external fun prepareContext(
+        handle: Long,
+        query: String,
+        userId: String,
+        maxResults: Int,
+    ): String?
+
     external fun lastError(): String
 
     /** 加载状态与桥接版本，用于设置页展示和排障。 */

@@ -358,3 +358,60 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_exec
         None => std::ptr::null_mut(),
     }
 }
+
+/// 一轮完整召回：查询分解 + 多臂检索 + 分层组装，直接返回可进提示词的上下文块。
+///
+/// 比 `executeTool("get_context")` 更全：那一版只给「相关记忆 + 画像」，
+/// 这一版走的是 `prepare_context`，包含触发提醒、关键词命中、原始对话片段、
+/// 会话摘要和补充记忆这些层。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_prepareContext(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    query: JString,
+    user_id: JString,
+    max_results: jint,
+) -> jstring {
+    clear_error();
+    if handle == 0 {
+        set_error("engine not open");
+        return std::ptr::null_mut();
+    }
+    let question = match jstring_to_rust(&mut env, &query) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return std::ptr::null_mut();
+        }
+    };
+    let uid = jstring_to_rust(&mut env, &user_id).unwrap_or_default();
+    let vm = match env.get_java_vm() {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(format!("取 JavaVM 失败: {e}"));
+            return std::ptr::null_mut();
+        }
+    };
+
+    let outcome = guarded(move || {
+        let engine = unsafe { &*(handle as *const MemlocalEngine) };
+        let provider = JniEmbedding { vm };
+        let scope = if uid.is_empty() { None } else { Some(uid.as_str()) };
+        let limit = if max_results <= 0 { None } else { Some(max_results as usize) };
+        engine
+            .prepare_context(&question, &provider, scope, limit)
+            .map_err(|e| format!("prepare_context 失败: {e}"))
+    });
+
+    match outcome {
+        Some(text) => match env.new_string(text) {
+            Ok(s) => s.into_raw(),
+            Err(e) => {
+                set_error(format!("回传结果失败: {e}"));
+                std::ptr::null_mut()
+            }
+        },
+        None => std::ptr::null_mut(),
+    }
+}

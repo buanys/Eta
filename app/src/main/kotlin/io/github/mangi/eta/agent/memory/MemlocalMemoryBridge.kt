@@ -60,53 +60,26 @@ internal object MemlocalMemoryBridge {
         return result
     }
 
-    /** 拿回一组可读的记忆条目，一行一条。 */
+    /** 拿回分层组装后的上下文块。 */
     private fun recall(context: Context, prompt: String): Recall = runCatching {
         if (prompt.isBlank()) return@runCatching Recall(prompt, 0)
         if (!MemlocalEngine.isOpen && !MemlocalEngine.open(context)) return@runCatching Recall(prompt, 0)
-        // 用 get_context 而不是 search_memory：它一次带回相关记忆和用户画像，
-        // 两段都值得进提示词，分两次调等于把 embedding 算两遍。
-        val outcome = MemlocalEngine.execute(
-            "get_context",
-            JSONObject().apply {
-                put("query", prompt)
-                put("user_id", SCOPE)
-            },
-        )
-        if (!outcome.success) return@runCatching Recall(prompt, 0)
-        val payload = JSONObject(outcome.content)
-        val results = payload.optJSONArray("relevant_memories")
-            ?: return@runCatching Recall(prompt, 0)
 
-        val lines = ArrayList<String>(results.length())
-        val titles = ArrayList<String>(results.length())
-        var used = 0
-        for (i in 0 until results.length()) {
-            val item = results.optJSONObject(i) ?: continue
-            val text = item.optString("content").trim()
-            if (text.isEmpty()) continue
-            val cost = text.length + 2
-            if (used + cost > RECALL_BUDGET_CHARS) break
-            used += cost
-            lines += "- " + text
-            titles += text
-        }
-        if (lines.isEmpty()) return@runCatching Recall(prompt, 0)
+        // prepare_context 比 get_context 全：多了触发提醒、关键词命中、原始片段、
+        // 会话摘要这些层，而且是按优先级排好的。
+        val block = MemlocalEngine.prepareContext(prompt, SCOPE, RECALL_LIMIT)
+            ?.trim()
+            .orEmpty()
+        if (block.isEmpty()) return@runCatching Recall(prompt, 0)
 
-        val profile = payload.optString("user_profile").trim()
+        val count = block.lineSequence().count { it.trimStart().startsWith("- ") }
         val composed = buildString {
             append("<recalled_memory>\n")
-            if (profile.isNotEmpty()) {
-                append("用户画像：")
-                append(profile)
-                append('\n')
-            }
-            append("以下是长期记忆里按当前问题召回的条目，来自你过去保存并确认过的事实：\n")
-            append(lines.joinToString("\n"))
-            append("</recalled_memory>\n\n")
+            append(block)
+            append("\n</recalled_memory>\n\n")
             append(prompt)
         }
-        Recall(composed, lines.size, titles)
+        Recall(composed, count)
     }.onFailure {
         Log.w(TAG, "召回失败，按无记忆处理", it)
     }.getOrDefault(Recall(prompt, 0))
