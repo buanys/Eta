@@ -85,111 +85,41 @@ internal fun AgentMemoryScreen(
     state: AgentMemoryUiState,
     onAction: (AgentMemoryAction) -> Unit,
 ) {
-    var showClearDialog by remember { mutableStateOf(false) }
-    var retainedNotice by remember { mutableStateOf(state.notice) }
-    if (state.notice != null) retainedNotice = state.notice
-    var mode by rememberSaveable {
-        mutableStateOf(
-            if (!state.isLoading && state.savedContent.isBlank()) MemoryViewMode.Edit else MemoryViewMode.Preview,
-        )
-    }
-    var initialModeResolved by rememberSaveable { mutableStateOf(!state.isLoading) }
-    LaunchedEffect(state.isLoading) {
-        if (!state.isLoading && !initialModeResolved) {
-            initialModeResolved = true
-            mode = if (state.savedContent.isBlank()) MemoryViewMode.Edit else MemoryViewMode.Preview
-        }
-    }
-    val currentMode = mode
-    val imeVisible = WindowInsets.isImeVisible
-    val canClear = !state.isLoading && !state.isSaving && state.draft.isNotEmpty()
-
     PageScaffold(
         title = stringResource(R.string.ui_memory_b55ff5),
         onBack = { onAction(AgentMemoryAction.NavigateBack) },
-        actions = {
-            TopBarActionButton(
-                icon = MiuixIcons.Symbol.Delete,
-                contentDescription = stringResource(R.string.ui_clear_all_memory_a43bd3),
-                enabled = canClear,
-                onClick = { showClearDialog = true },
-            )
-        },
-        overlay = {
-            val overlayBackdrop = currentGlassOverlayBackdrop()
-            GlassDialog(
-                show = showClearDialog,
-                backdrop = overlayBackdrop,
-                title = stringResource(R.string.ui_clear_all_memory_a43bd3),
-                summary = stringResource(R.string.ui_the_entire_contents_of_memory_md_will_be_deleted_and_83a8ac),
-                onDismissRequest = { showClearDialog = false },
-            ) {
-                DialogActions(
-                    confirmText = stringResource(R.string.memory_clear),
-                    destructive = true,
-                    confirmEnabled = !state.isSaving,
-                    onCancel = { showClearDialog = false },
-                    onConfirm = {
-                        showClearDialog = false
-                        onAction(AgentMemoryAction.Clear)
-                    },
-                )
-            }
-
-            val activeNotice = state.notice ?: retainedNotice
-            GlassDialog(
-                show = state.notice != null,
-                backdrop = overlayBackdrop,
-                title = stringResource(R.string.ui_memory_b55ff5),
-                summary = activeNotice,
-                onDismissRequest = { onAction(AgentMemoryAction.DismissNotice) },
-                onDismissFinished = { if (state.notice == null) retainedNotice = null },
-            ) {
-                GlassDialogButton(
-                    onClick = { onAction(AgentMemoryAction.DismissNotice) },
-                    role = GlassDialogButtonRole.Normal,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.ui_knew_cb63c6),
-                        style = MiuixTheme.textStyles.button,
-                    )
-                }
-            }
-        },
-    ) { paddingValues, scrollBehavior, sidePadding ->
+    ) { paddingValues, _, sidePadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .horizontalCutoutPadding()
-                .padding(top = paddingValues.calculateTopPadding())
-                .padding(horizontal = sidePadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .imePadding()
-                .navigationBarsPadding(),
+                .padding(paddingValues)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = sidePadding + 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AnimatedVisibility(
-                visible = !imeVisible,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
-                MemorySettingsGroup(state = state, onAction = onAction)
+            Text(
+                text = if (state.isLoading) "读取中…" else "共 ${state.entryCount} 条记忆",
+                style = MiuixTheme.textStyles.body2,
+            )
+            state.notice?.let { notice ->
+                Text(text = notice, style = MiuixTheme.textStyles.body2)
             }
-            MemoryDocumentCard(
-                state = state,
-                mode = currentMode,
-                onModeChange = { mode = it },
-                onDraftChange = { onAction(AgentMemoryAction.DraftChanged(it)) },
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
-            MemorySaveBar(
-                state = state,
-                onDiscard = { onAction(AgentMemoryAction.DraftChanged(state.savedContent)) },
-                onSave = { onAction(AgentMemoryAction.Save) },
-            )
-            Spacer(Modifier.height(12.dp))
+            when {
+                state.isLoading -> Unit
+                state.contextBlock.isBlank() -> Box(
+                    modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "还没有记忆。聊几句之后会自动抽取。",
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                }
+                else -> Text(
+                    text = state.contextBlock,
+                    style = MiuixTheme.textStyles.body2.copy(lineHeight = 22.sp),
+                )
+            }
         }
     }
 }
