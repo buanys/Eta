@@ -66,6 +66,7 @@
     <string name="trace_arg_read_personal_item">读取检索详情</string>
     <string name="trace_arg_summarize_bills">汇总账单</string>
     <string name="trace_arg_preparing">准备执行</string>
+    <string name="trace_arg_memory_recall">召回记忆</string>
     <string name="trace_arg_subagent_save">保存 Subagent</string>
     <string name="trace_arg_subagent_delete">删除 Subagent</string>
     <string name="trace_arg_subagent_get">读取 Subagent</string>

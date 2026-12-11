@@ -545,6 +545,47 @@ internal class AgentRuntimeRunExecutor(
                     }
                 }
             }
+            // 记忆召回：结果拼进当轮用户消息，同时发一对工具事件让界面上看得见。
+            // 压缩和改写回复不注入——那不是用户新说的话，注入会污染。
+            val memoryRecall = if (
+                request.operation == AgentRuntimeWire.OP_COMPACT ||
+                request.operation == AgentRuntimeWire.OP_REWRITE_REPLY
+            ) {
+                null
+            } else {
+                io.github.mangi.eta.agent.memory.MemlocalMemoryBridge
+                    .composePrompt(appContext, request.prompt)
+            }
+            memoryRecall?.takeIf { it.count > 0 }?.let { recall ->
+                val recallCallId = "memory-recall-${request.runId}"
+                acceptEvent(
+                    session,
+                    AgentEvent.ToolStarted(
+                        round = 0,
+                        toolCallId = recallCallId,
+                        name = io.github.mangi.eta.agent.memory.MemlocalMemoryBridge.TOOL_NAME,
+                        argsPreview = recall.argumentsJson(),
+                    ),
+                    archivedEvents,
+                    entrySurfaceGuard,
+                    checkpointRecorder,
+                )
+                acceptEvent(
+                    session,
+                    AgentEvent.ToolFinished(
+                        round = 0,
+                        toolCallId = recallCallId,
+                        name = io.github.mangi.eta.agent.memory.MemlocalMemoryBridge.TOOL_NAME,
+                        resultSummary = "注入 ${recall.count} 条",
+                        imageCount = 0,
+                        imageBytes = 0,
+                        success = true,
+                    ),
+                    archivedEvents,
+                    entrySurfaceGuard,
+                    checkpointRecorder,
+                )
+            }
             val completedResponse = AgentModelClient.complete(
                 config = request.config,
                 sessionId = request.effectiveModelSessionId,
@@ -566,7 +607,8 @@ internal class AgentRuntimeRunExecutor(
                     session.updateTranscript(transcript)
                 },
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
-                prompt = request.prompt,
+                // 召回块上面已算好并发了事件：系统提示与历史不动，缓存断点只落在最后这条用户消息。
+                prompt = memoryRecall?.prompt ?: request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
                 extraSystemContext = extraSystemContext,
                 toolFilter = scheduledToolFilter,
