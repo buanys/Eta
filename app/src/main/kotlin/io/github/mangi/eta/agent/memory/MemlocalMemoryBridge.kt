@@ -51,7 +51,11 @@ internal object MemlocalMemoryBridge {
      * 给这一轮的输入拼上召回块。引擎不可用、没查到东西、或者任何异常，
      * 都原样返回——记忆是增益，不能成为对话的前置条件。
      */
-    fun composePrompt(context: Context, prompt: String): Recall = recall(context, prompt)
+    fun composePrompt(context: Context, prompt: String): Recall {
+        val result = recall(context, prompt)
+        Log.i(TAG, "召回：输入${prompt.length}字 → 命中${result.count}条")
+        return result
+    }
 
     /** 拿回一组可读的记忆条目，一行一条。 */
     private fun recall(context: Context, prompt: String): Recall = runCatching {

@@ -564,7 +564,7 @@ internal class AgentRuntimeRunExecutor(
                         round = 0,
                         toolCallId = recallCallId,
                         name = io.github.mangi.eta.agent.memory.MemlocalMemoryBridge.TOOL_NAME,
-                        argsPreview = recall.argumentsJson(),
+                        argsPreview = "召回记忆",
                     ),
                     archivedEvents,
                     entrySurfaceGuard,
