@@ -654,6 +654,14 @@ private fun SettingsPageContent(
                     summary = appVersionSummary,
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.trace_title),
+                    onClick = { onNavigate(AppRoute.Trace) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.usage_stats_title),
+                    onClick = { onNavigate(AppRoute.UsageStats) },
+                )
+                ArrowPreference(
                     title = stringResource(R.string.ui_about_update_title),
                     summary = if (checkingUpdate) {
                         stringResource(R.string.ui_about_update_checking)
