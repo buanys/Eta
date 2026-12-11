@@ -415,3 +415,124 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_prep
         None => std::ptr::null_mut(),
     }
 }
+
+/// 写用户画像。`profile_json` 形如
+/// `{"static_facts":{"称呼":"老大"},"dynamic_context":{"最近":"在改记忆系统"}}`
+///
+/// 返回 true 表示写成功。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_setProfile(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    user_id: JString,
+    profile_json: JString,
+) -> jni::sys::jboolean {
+    use jni::sys::{JNI_FALSE, JNI_TRUE};
+
+    clear_error();
+    if handle == 0 {
+        set_error("engine not open");
+        return JNI_FALSE;
+    }
+    let uid = match jstring_to_rust(&mut env, &user_id) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return JNI_FALSE;
+        }
+    };
+    let raw = match jstring_to_rust(&mut env, &profile_json) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return JNI_FALSE;
+        }
+    };
+
+    let done = guarded(move || {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|e| format!("profile json 解析失败: {e}"))?;
+        let mut read_map = |key: &str| -> std::collections::BTreeMap<String, String> {
+            parsed
+                .get(key)
+                .and_then(|v| v.as_object())
+                .map(|obj| {
+                    obj.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let static_facts = read_map("static_facts");
+        let dynamic_context = read_map("dynamic_context");
+        let engine = unsafe { &*(handle as *const MemlocalEngine) };
+        engine
+            .set_profile(&uid, static_facts, dynamic_context)
+            .map_err(|e| format!("set_profile 失败: {e}"))?;
+        Ok::<(), String>(())
+    });
+
+    match done {
+        Some(()) => JNI_TRUE,
+        None => JNI_FALSE,
+    }
+}
+
+/// 找出可以合并的记忆簇。返回 JSON 数组：
+/// `[{"ids":["a","b","c"],"contents":["...","...","..."]}, ...]`
+///
+/// 合并动作（生成摘要、写新条目、删旧条目）留给 Kotlin——那要用 LLM。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_consolidationClusters(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    user_id: JString,
+    limit: jint,
+) -> jstring {
+    clear_error();
+    if handle == 0 {
+        set_error("engine not open");
+        return std::ptr::null_mut();
+    }
+    let uid = jstring_to_rust(&mut env, &user_id).unwrap_or_default();
+    let vm = match env.get_java_vm() {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(format!("取 JavaVM 失败: {e}"));
+            return std::ptr::null_mut();
+        }
+    };
+
+    let outcome = guarded(move || {
+        let engine = unsafe { &*(handle as *const MemlocalEngine) };
+        let provider = JniEmbedding { vm };
+        let scope = if uid.is_empty() { None } else { Some(uid.as_str()) };
+        let cap = if limit <= 0 { 200 } else { limit as usize };
+        let clusters = engine
+            .consolidation_clusters(scope, &provider, cap)
+            .map_err(|e| format!("consolidation_clusters 失败: {e}"))?;
+        let payload: Vec<serde_json::Value> = clusters
+            .iter()
+            .map(|cluster| {
+                serde_json::json!({
+                    "ids": cluster.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+                    "contents": cluster.iter().map(|m| m.content.clone()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        serde_json::to_string(&payload).map_err(|e| format!("序列化失败: {e}"))
+    });
+
+    match outcome {
+        Some(text) => match env.new_string(text) {
+            Ok(s) => s.into_raw(),
+            Err(e) => {
+                set_error(format!("回传结果失败: {e}"));
+                std::ptr::null_mut()
+            }
+        },
+        None => std::ptr::null_mut(),
+    }
+}

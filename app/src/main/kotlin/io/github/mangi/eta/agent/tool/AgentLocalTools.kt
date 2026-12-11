@@ -485,6 +485,16 @@ internal class AgentLocalTools(
                 }
             }
 
+            "memory_remind" -> {
+                val content = args.optString("content").trim()
+                if (content.isEmpty()) {
+                    errorResult("MEMORY_EMPTY_CONTENT", "content 不能为空")
+                } else {
+                    val outcome = engine.execute("add_reminder", args)
+                    if (outcome.success) outcome.content else errorResult("MEMORY_REMIND_FAILED", outcome.content)
+                }
+            }
+
             else -> errorResult("MEMORY_UNKNOWN_TOOL", "未知记忆工具 $name")
         }
     }

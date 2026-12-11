@@ -149,6 +149,20 @@ internal object MemlocalEngine {
         return MemlocalNative.prepareContext(current, query, userId, maxResults)
     }
 
+    /** 写用户画像。引擎没开或写失败返回 false。 */
+    fun setProfile(profileJson: String, userId: String = DEFAULT_SCOPE): Boolean {
+        val current = handle
+        if (current == 0L) return false
+        return MemlocalNative.setProfile(current, userId, profileJson)
+    }
+
+    /** 找出可以合并的簇。引擎没开返回 null。会算向量，慢，后台调。 */
+    fun consolidationClusters(limit: Int = 200, userId: String = DEFAULT_SCOPE): String? {
+        val current = handle
+        if (current == 0L) return null
+        return MemlocalNative.consolidationClusters(current, userId, limit)
+    }
+
     /** 当前条数。引擎没开返回 -1。 */
     fun count(): Int {
         val current = handle

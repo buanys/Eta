@@ -54,6 +54,18 @@ internal object MemlocalNative {
         maxResults: Int,
     ): String?
 
+    /**
+     * 写用户画像。[profileJson] 形如
+     * `{"static_facts":{"称呼":"老大"},"dynamic_context":{"最近":"在改记忆系统"}}`
+     */
+    external fun setProfile(handle: Long, userId: String, profileJson: String): Boolean
+
+    /**
+     * 找出可以合并的记忆簇，返回 JSON：
+     * `[{"ids":[...],"contents":[...]}, ...]`。失败返回 null。
+     */
+    external fun consolidationClusters(handle: Long, userId: String, limit: Int): String?
+
     external fun lastError(): String
 
     /** 加载状态与桥接版本，用于设置页展示和排障。 */

@@ -39,7 +39,47 @@ internal object AgentMemoryToolCatalog {
         tools.put(updateTool())
         tools.put(forgetTool())
         tools.put(confirmTool())
+        tools.put(remindTool())
     }
+
+    /**
+     * 前瞻记忆。memlocal 的 add_reminder 一直有，只是没挂给模型，
+     * 所以「下周三提醒我」这类话从来没变成过提醒。
+     */
+    private fun remindTool() = AgentToolSchema.function(
+        name = "memory_remind",
+        description = "给未来的自己留一条提醒（prospective memory）。" +
+            "用户说「下周三提醒我」「下次聊到 X 时提醒我」「等我买电脑的时候提醒我」时用。" +
+            "trigger_type 四选一：time_based（到某个时间点）、topic_mention（聊到某个词）、" +
+            "user_presence（用户再次出现时）、semantic_match（语义上相关时）。" +
+            "trigger_condition 要写具体：time_based 写成可解析的时间，其余写成关键词或一句话条件。",
+        parameters = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("content", JSONObject().put("type", "string").put("description", "要提醒什么"))
+                    .put(
+                        "trigger_type",
+                        JSONObject()
+                            .put("type", "string")
+                            .put(
+                                "enum",
+                                JSONArray(
+                                    listOf("time_based", "topic_mention", "user_presence", "semantic_match"),
+                                ),
+                            )
+                            .put("description", "触发方式"),
+                    )
+                    .put(
+                        "trigger_condition",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "触发条件：时间点、关键词或一句话语义描述"),
+                    ),
+            )
+            .put("required", JSONArray().put("content").put("trigger_type").put("trigger_condition")),
+    )
 
     private fun searchTool() = AgentToolSchema.function(
         name = "memory_search",

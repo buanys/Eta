@@ -32,6 +32,15 @@ internal object MemoryIngestor {
      */
     private val extractedUpTo = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+    /** 抽了第几轮。用来决定什么时候重建画像——不是每轮都重建，那要多一次模型调用。 */
+    private val ingestRound = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 每这么多轮重建一次画像。 */
+    private const val PROFILE_REBUILD_EVERY = 10
+
+    /** 每这么多轮跑一次巩固。比画像更稀疏——巩固每个簇都要一次模型调用。 */
+    private const val CONSOLIDATE_EVERY = 30
+
     /** 正在抽的会话。不同会话可以并行，同一会话不重复起线程。 */
     private val running = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -81,6 +90,16 @@ internal object MemoryIngestor {
                     Log.w(TAG, "抽取失败：${result.content.take(200)}")
                     // 失败了退回水位，下一轮重试
                     extractedUpTo.remove(conversationId)
+                } else {
+                    val round = ingestRound.incrementAndGet()
+                    if (round % CONSOLIDATE_EVERY == 0) {
+                        // 先巩固再重建画像：合并之后条目更干净，画像质量也更好
+                        runCatching { MemoryConsolidator().runBlocking() }
+                            .onFailure { Log.w(TAG, "巩固失败", it) }
+                    }
+                    if (round % PROFILE_REBUILD_EVERY == 0) {
+                        rebuildProfile()
+                    }
                 }
             } catch (throwable: Throwable) {
                 Log.e(TAG, "抽取异常", throwable)
@@ -89,6 +108,28 @@ internal object MemoryIngestor {
                 running.remove(conversationId)
             }
         }, "memory-ingest").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * 重建用户画像。画像会进 `prepare_context` 的第二层，每轮召回都带上。
+     *
+     * 失败不影响对话，画像只是锦上添花。
+     */
+    private fun rebuildProfile() {
+        runCatching {
+            val outcome = MemlocalEngine.execute(
+                "get_memories",
+                org.json.JSONObject().put("limit", 200),
+            )
+            if (!outcome.success) return
+            val array = org.json.JSONObject(outcome.content).optJSONArray("memories") ?: return
+            val contents = (0 until array.length()).mapNotNull { index ->
+                array.optJSONObject(index)?.optString("content")?.takeIf { it.isNotBlank() }
+            }
+            if (MemoryProfileBuilder().rebuildBlocking(contents)) {
+                Log.i(TAG, "画像已重建，基于 ${contents.size} 条记忆")
+            }
+        }.onFailure { Log.w(TAG, "重建画像失败", it) }
     }
 
     /** 拼成「角色：内容」的流水账。空消息和工具类内容跳过。 */
