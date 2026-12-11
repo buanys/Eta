@@ -696,6 +696,18 @@ internal class AgentRuntimeRunExecutor(
                     )
                 }
         }
+        // 记忆抽取：消息已落库，交给后台线程跑。这里只做调度，不阻塞收尾。
+        runCatching {
+            io.github.mangi.eta.agent.memory.MemoryIngestor.schedule(
+                appContext,
+                completedRequest.history,
+                result.content,
+            )
+        }.onFailure { throwable ->
+            AndroidAgentLogger.warnThrottled("agent_memory_ingest_failed") {
+                "Memory ingest scheduling failed: type=${throwable.safeLogType()}"
+            }
+        }
         return Outcome(
             result = result,
             entrySurfaceGuard = entrySurfaceGuard,
