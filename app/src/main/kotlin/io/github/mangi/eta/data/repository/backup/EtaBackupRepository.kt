@@ -1,6 +1,8 @@
 package io.github.mangi.eta.data.repository.backup
 
 import android.content.Context
+import android.util.Base64
+import java.io.File
 import androidx.room.withTransaction
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
@@ -50,13 +52,18 @@ internal data class EtaBackupDocument(
     val contextCheckpoints: List<ConversationContextCheckpointEntity> = emptyList(),
     val conversationState: ConversationStateEntity? = null,
     val memoryMd: String = "",
+    /**
+     * memlocal 记忆库的原始字节（base64）。
+     * 只带主文件不带 -wal/-shm：导出前会先关引擎，SQLite 会把内容落进主文件。
+     */
+    val memoryEngineDb: String = "",
     val roleplay: CharacterBackupData? = null,
     val projects: List<ProjectEntity> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "eta-backup"
         // 旧版会把未知原生 Provider 当作 OpenAI-compatible，必须通过备份版本阻止错误恢复。
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
     }
 }
 
@@ -96,7 +103,8 @@ internal object EtaBackupRepository {
                     val providers = database.providerDao().providers().map {
                         EtaBackupProvider(it.provider.withoutOAuthSecrets(), it.models)
                     }
-                    // MEMORY.md 已下线，现实记忆在 memlocal 的库里（单独打包）
+                    // MEMORY.md 已下线，现实记忆整个在 memlocal 的库里
+                    val memoryEngineDb = readMemoryEngineDb(context)
                     val memory = ""
                     val projects = database.projectDao().projects()
                     writer.value("format", String.serializer(), EtaBackupDocument.FORMAT)
@@ -108,6 +116,7 @@ internal object EtaBackupRepository {
                     writer.value("selectedModelId", String.serializer().nullable, settings.selectedModelId)
                     writer.value("conversationState", ConversationStateEntity.serializer().nullable, dao.state())
                     writer.value("memoryMd", String.serializer(), memory)
+                    writer.value("memoryEngineDb", String.serializer(), memoryEngineDb)
                     writer.value("projects", ListSerializer(ProjectEntity.serializer()), projects)
                     val boundAvatars = linkedMapOf<String, String?>()
                     var conversationCount = 0
@@ -263,6 +272,10 @@ internal object EtaBackupRepository {
                         )
                     }
                     try {
+                        phase = "restore_memory_engine"
+                        if (document.memoryEngineDb.isNotEmpty()) {
+                            writeMemoryEngineDb(appContext, document.memoryEngineDb)
+                        }
                         phase = "restore_settings"
                         SettingsDataStore.setSelection(document.selectedProviderId, document.selectedModelId)
                         SettingsDataStore.setOfficialModelCatalogRevision(document.catalogRevision)
@@ -318,4 +331,51 @@ internal object EtaBackupRepository {
         AndroidAgentLogger.error("Agent backup failed: operation=$operation phase=$phase " +
             "type=${failure.safeLogType()}\n${failure.safeStackTrace()}")
     }
+}
+
+/**
+ * 把 memlocal 的记忆库整个读成 base64。
+ *
+ * 导前先关引擎：SQLite 在引擎持有连接时可能还有未落盘的页，
+ * 拷出来的主文件会缺尾巴。关掉之后文件是完整的，读完整份就行。
+ * 引擎是懒加载的，下次用到会自己重新打开。
+ */
+private fun readMemoryEngineDb(context: Context): String = runCatching {
+    io.github.mangi.eta.agent.memory.MemlocalEngine.close()
+    val file = File(File(context.filesDir, "memlocal"), "memory.db")
+    if (!file.isFile) return@runCatching ""
+    Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+}.getOrDefault("")
+
+/**
+ * 把备份里的 memlocal 库写回去。
+ *
+ * 先关引擎再动文件；旧的 -wal/-shm 必须一起删，否则 SQLite 会把残留的 WAL
+ * 合进新库，读出来的东西对不上。写失败时把旧文件还原回去。
+ */
+private fun writeMemoryEngineDb(context: Context, encoded: String): Boolean = runCatching {
+    io.github.mangi.eta.agent.memory.MemlocalEngine.close()
+    val dir = File(context.filesDir, "memlocal").apply { mkdirs() }
+    val target = File(dir, "memory.db")
+    val backup = File(dir, "memory.db.import-backup")
+    if (target.isFile) target.copyTo(backup, overwrite = true)
+
+    val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+    val staging = File(dir, "memory.db.import")
+    staging.writeBytes(bytes)
+    File(dir, "memory.db-wal").delete()
+    File(dir, "memory.db-shm").delete()
+    target.delete()
+    val moved = staging.renameTo(target)
+    if (moved) {
+        backup.delete()
+        true
+    } else {
+        staging.delete()
+        if (backup.isFile) backup.copyTo(target, overwrite = true)
+        false
+    }
+}.getOrElse { throwable ->
+    android.util.Log.w("EtaBackup", "还原记忆库失败", throwable)
+    false
 }
