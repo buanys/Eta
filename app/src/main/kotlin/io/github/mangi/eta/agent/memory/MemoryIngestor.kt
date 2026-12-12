@@ -80,7 +80,14 @@ internal object MemoryIngestor {
                     return@Thread
                 }
                 val started = System.currentTimeMillis()
+                val token = MemoryTelemetry.begin(MemoryTelemetry.Kind.INGEST)
                 val result = MemlocalEngine.addMemories(transcript)
+                MemoryTelemetry.finish(
+                    MemoryTelemetry.Kind.INGEST,
+                    token,
+                    "${MemlocalEngine.count()} 条",
+                    failed = !result.success,
+                )
                 Log.i(
                     TAG,
                     "抽取完成 用时=${System.currentTimeMillis() - started}ms " +

@@ -908,7 +908,7 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
  */
 private fun memoryEngineStatusText(context: Context): String {
     val engine = io.github.mangi.eta.agent.memory.MemlocalEngine
-    val model = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.state
+    val model = io.github.mangi.eta.agent.memory.embedding.BgeEmbedder.stateLabel
     return if (engine.isOpen) {
         "已打开 · ${engine.count()} 条 · 模型$model"
     } else {

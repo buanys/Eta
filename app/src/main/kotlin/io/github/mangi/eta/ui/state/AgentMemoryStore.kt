@@ -6,17 +6,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.mangi.eta.agent.memory.MemlocalEngine
+import io.github.mangi.eta.agent.memory.MemoryTelemetry
+import io.github.mangi.eta.agent.memory.embedding.BgeEmbedder
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
+import io.github.mangi.eta.ui.model.MemoryEntryUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.Instant
 
 /**
- * 记忆页的状态。
+ * 记忆仪表盘的状态。
  *
- * MEMORY.md 那套已经下线，这里只读——从 memlocal 拿当前会给模型看的上下文块和条数。
- * 不再有编辑、保存、清空：记忆由抽取流程自动维护，手改一份快照没有意义。
+ * 两块数据：**存量**（跑一次 `get_memories` 拿全量）和**运行时**（订阅
+ * [MemoryTelemetry]，引擎自己推过来）。前者慢、按需刷新；后者实时、一直挂着。
  */
 internal class AgentMemoryStore(
     private val context: Context,
@@ -28,47 +33,78 @@ internal class AgentMemoryStore(
     var memoryState by mutableStateOf(AgentMemoryUiState(isLoading = true))
         private set
 
-    fun refreshMemory() {
-        memoryState = memoryState.copy(isLoading = true)
+    init {
+        // 运行时状态一直订阅，不用轮询
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!MemlocalEngine.open(appContext)) {
-                        return@runCatching Triple(false, 0, "")
-                    }
-                    // get_context 的 query 是必填，这里要列全部条目，用 get_memories。
-                    val outcome = MemlocalEngine.execute(
-                        "get_memories",
-                        org.json.JSONObject().put("limit", 200),
-                    )
-                    val array = if (outcome.success) {
-                        org.json.JSONObject(outcome.content).optJSONArray("memories")
-                    } else {
-                        null
-                    }
-                    val lines = (0 until (array?.length() ?: 0)).mapNotNull { i ->
-                        val item = array!!.optJSONObject(i) ?: return@mapNotNull null
-                        val text = item.optString("content").trim()
-                        if (text.isEmpty()) null else "· $text"
-                    }
-                    Triple(true, MemlocalEngine.count(), lines.joinToString("\n"))
-                }.getOrElse { throwable ->
-                    Log.w("AgentMemoryStore", "读取记忆失败", throwable)
-                    Triple(false, 0, "")
-                }
+            MemoryTelemetry.activities.collect { activities ->
+                memoryState = memoryState.copy(activities = activities)
             }
-            val (ok, count, block) = loaded
+        }
+        scope.launch {
+            MemoryTelemetry.inFlight.collect { inFlight ->
+                memoryState = memoryState.copy(inFlight = inFlight)
+            }
+        }
+    }
+
+    fun refreshMemory() {
+        memoryState = memoryState.copy(
+            isLoading = true,
+            modelState = BgeEmbedder.stateLabel,
+        )
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { loadAll() }
             memoryState = memoryState.copy(
                 isLoading = false,
-                enabled = ok,
-                entryCount = count,
-                contextBlock = block,
-                notice = if (ok) null else "记忆引擎不可用，检查设置里的预热状态",
+                enabled = loaded.ok,
+                engineReady = loaded.ok,
+                entryCount = loaded.count,
+                entries = loaded.entries,
+                modelState = BgeEmbedder.stateLabel,
+                notice = if (loaded.ok) null else loaded.error,
+                contextBlock = if (loaded.entries.isEmpty()) "" else "${loaded.entries.size} 条",
             )
         }
     }
 
-    // 下面几个是为了不改调用方签名而保留的空实现：记忆已不再手动编辑。
+    private data class Loaded(
+        val ok: Boolean,
+        val count: Int = 0,
+        val entries: List<MemoryEntryUi> = emptyList(),
+        val error: String? = null,
+    )
+
+    private fun loadAll(): Loaded = runCatching {
+        if (!MemlocalEngine.open(appContext)) {
+            return@runCatching Loaded(ok = false, error = "引擎未启动")
+        }
+        val outcome = MemlocalEngine.execute("get_memories", JSONObject().put("limit", 500))
+        if (!outcome.success) {
+            return@runCatching Loaded(ok = false, error = outcome.content.take(80))
+        }
+        val array = JSONObject(outcome.content).optJSONArray("memories")
+        val entries = (0 until (array?.length() ?: 0)).mapNotNull { index ->
+            val item = array!!.optJSONObject(index) ?: return@mapNotNull null
+            val content = item.optString("content").trim()
+            if (content.isEmpty()) return@mapNotNull null
+            MemoryEntryUi(
+                id = item.optString("id"),
+                content = content,
+                type = item.optString("type", "factual"),
+                createdAt = runCatching {
+                    Instant.parse(item.optString("created_at")).toEpochMilli()
+                }.getOrDefault(0L),
+                confidence = item.optDouble("confidence", 1.0).toFloat(),
+                accessCount = item.optInt("access_count", 0),
+            )
+        }
+        Loaded(ok = true, count = MemlocalEngine.count(), entries = entries)
+    }.getOrElse { throwable ->
+        Log.w("AgentMemoryStore", "读取记忆失败", throwable)
+        Loaded(ok = false, error = throwable.message?.take(80))
+    }
+
+    // 下面几个保留签名：仪表盘不提供手动编辑。
 
     fun updateMemoryDraft(@Suppress("UNUSED_PARAMETER") content: String) = Unit
 

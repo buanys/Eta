@@ -42,6 +42,16 @@ internal class MemoryProfileBuilder(
      * 会阻塞到模型返回，**必须在后台线程调**。
      */
     fun rebuildBlocking(memories: List<String>): Boolean {
+        val token = MemoryTelemetry.begin(MemoryTelemetry.Kind.PROFILE)
+        val ok = try {
+            doRebuild(memories)
+        } finally {
+            MemoryTelemetry.finish(MemoryTelemetry.Kind.PROFILE, token, "已更新")
+        }
+        return ok
+    }
+
+    private fun doRebuild(memories: List<String>): Boolean {
         val usable = memories.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_MEMORIES)
         if (usable.size < 3) {
             Log.i(TAG, "记忆太少（${usable.size} 条），不生成画像")

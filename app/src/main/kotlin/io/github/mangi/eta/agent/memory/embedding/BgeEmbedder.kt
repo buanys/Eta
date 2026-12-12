@@ -49,13 +49,31 @@ internal object BgeEmbedder {
      */
     fun modelDir(context: Context): File = File(context.filesDir, ASSET_DIR)
 
-    /** 是否已就绪（含加载失败）。 */
-    val state: String
+    /**
+     * 四种状态。`LOADING` 是仪表盘要看的——加载那 400ms 里以前只能显示「未加载」，
+     * 看起来像卡住了。
+     */
+    enum class State(val label: String) {
+        IDLE("未加载"),
+        LOADING("加载中"),
+        READY("就绪"),
+        FAILED("加载失败"),
+    }
+
+    @Volatile
+    private var stateValue = State.IDLE
+
+    /** 当前状态。 */
+    val state: State
         get() = when {
-            session != null -> "就绪"
-            failed -> "加载失败"
-            else -> "未加载"
+            session != null -> State.READY
+            stateValue == State.LOADING -> State.LOADING
+            failed -> State.FAILED
+            else -> State.IDLE
         }
+
+    /** 给人看的中文状态。 */
+    val stateLabel: String get() = state.label
 
     /**
      * 预热：把模型拷出来并建 session。可重复调用。
@@ -65,6 +83,7 @@ internal object BgeEmbedder {
     fun prepare(context: Context): Boolean {
         if (session != null) return true
         if (failed) return false
+        stateValue = State.LOADING
         return runCatching {
             val started = System.currentTimeMillis()
             val dir = modelDir(context.applicationContext)
@@ -86,6 +105,7 @@ internal object BgeEmbedder {
             true
         }.onFailure {
             failed = true
+            stateValue = State.FAILED
             Log.e(TAG, "模型加载失败", it)
         }.getOrDefault(false)
     }

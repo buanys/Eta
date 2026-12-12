@@ -38,6 +38,17 @@ internal class MemoryConsolidator(
      * 会阻塞到模型返回，**必须在后台线程调**。
      */
     fun runBlocking(): Int {
+        val token = MemoryTelemetry.begin(MemoryTelemetry.Kind.CONSOLIDATE)
+        val merged = try {
+            doRun()
+        } finally {
+            // 具体数字在 doRun 里已经打过日志，这里只记完成
+            MemoryTelemetry.finish(MemoryTelemetry.Kind.CONSOLIDATE, token, "已合并")
+        }
+        return merged
+    }
+
+    private fun doRun(): Int {
         val raw = MemlocalEngine.consolidationClusters() ?: run {
             Log.w(TAG, "拿不到簇，跳过")
             return 0

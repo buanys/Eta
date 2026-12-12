@@ -55,9 +55,17 @@ internal object MemlocalMemoryBridge {
      * 都原样返回——记忆是增益，不能成为对话的前置条件。
      */
     fun composePrompt(context: Context, prompt: String): Recall {
-        val result = recall(context, prompt)
-        Log.i(TAG, "召回：输入${prompt.length}字 → 命中${result.count}条")
-        return result
+        val token = MemoryTelemetry.begin(MemoryTelemetry.Kind.RECALL)
+        val result = runCatching { recall(context, prompt) }
+        val recall = result.getOrDefault(Recall(prompt, 0))
+        MemoryTelemetry.finish(
+            kind = MemoryTelemetry.Kind.RECALL,
+            token = token,
+            summary = "${recall.count} 条",
+            failed = result.isFailure,
+        )
+        Log.i(TAG, "召回：输入${prompt.length}字 → 命中${recall.count}条")
+        return recall
     }
 
     /** 拿回分层组装后的上下文块。 */

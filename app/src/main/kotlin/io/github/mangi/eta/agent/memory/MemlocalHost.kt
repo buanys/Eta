@@ -38,7 +38,7 @@ object MemlocalHost {
             return null
         }
         if (!BgeEmbedder.prepare(context)) {
-            Log.w(TAG, "模型不可用：${BgeEmbedder.state}")
+            Log.w(TAG, "模型不可用：${BgeEmbedder.stateLabel}")
             return null
         }
         return BgeEmbedder.embed(text)
