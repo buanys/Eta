@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -62,10 +63,12 @@ import java.time.format.DateTimeFormatter
 // 四个色族全部硬编码，不跟主题走。
 // 跟主题走的话，某些主题下 primary 和 secondaryContainer 的色相几乎一样，
 // 堆叠条会糊成一整块——实测过一次，左边两段看不出分界。
-private const val FACT_COLOR = 0xFF4A90D9L      // 事实 / 知识
-private const val SKILL_COLOR = 0xFF3FA88AL     // 技能 / 地点
-private const val LIFE_COLOR = 0xFF9B7BB8L      // 经历 / 社交
-private const val WARM_COLOR = 0xFFB4791EL      // 提醒 / 情绪
+// 饱和度压到 40% 上下，色相拉开。原来的 #4A90D9 / #3FA88A 太艳，
+// 四个色块并排像调色板，不像数据。
+private const val FACT_COLOR = 0xFF5B7FA6L      // 事实 / 知识 —— 灰蓝
+private const val SKILL_COLOR = 0xFF4E8C7DL     // 技能 / 地点 —— 灰绿
+private const val LIFE_COLOR = 0xFF8A7BA0L      // 经历 / 社交 —— 灰紫
+private const val WARM_COLOR = 0xFFA8823EL      // 提醒 / 情绪 —— 灰橙
 
 /** 柱区高度。高了像进度条，矮了显不出占比，320 是对着截图试出来的。 */
 private val CHART_HEIGHT = 320.dp
@@ -159,7 +162,7 @@ private fun StockBand(
         // 左 2/3：柱状图。高度固定，不撑满——1:20 的长条不是图表是进度条
         Box(
             modifier = Modifier
-                .weight(2f)
+                .weight(1f)
                 .height(CHART_HEIGHT),
         ) {
             StackedColumn(counts = counts, colors = colors)
@@ -238,29 +241,44 @@ private fun StackedColumn(
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
         Spacer(Modifier.height(16.dp))
-        Column(
+        Box(
             modifier = Modifier
-                .width(120.dp)
+                .width(150.dp)
                 .weight(1f)
                 .clip(shape),
         ) {
-            counts.forEachIndexed { index, (type, count) ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(count.toFloat().coerceAtLeast(0.35f))
-                        .background(segmentColor(type, colors)),
-                )
-                if (index != counts.lastIndex) {
-                    // 段间一条 2dp 的背景色细缝，比透明缝干净
+            Column(modifier = Modifier.fillMaxSize()) {
+                counts.forEachIndexed { index, (type, count) ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.dp)
-                            .background(MiuixTheme.colorScheme.surface),
+                            .weight(count.toFloat().coerceAtLeast(0.35f))
+                            .background(segmentColor(type, colors)),
                     )
+                    if (index != counts.lastIndex) {
+                        // 段间一条 2dp 的背景色细缝，比透明缝干净
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(MiuixTheme.colorScheme.surface),
+                        )
+                    }
                 }
             }
+            // 立体感：顶部提亮、中段透明、底部压暗，模拟一束光从上方打下来
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.14f),
+                            0.32f to Color.Transparent,
+                            0.78f to Color.Black.copy(alpha = 0.06f),
+                            1f to Color.Black.copy(alpha = 0.18f),
+                        ),
+                    ),
+            )
         }
         Spacer(Modifier.height(10.dp))
     }
