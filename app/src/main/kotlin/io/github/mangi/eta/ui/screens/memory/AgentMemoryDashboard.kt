@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -245,6 +246,14 @@ private fun StackedColumn(
             modifier = Modifier
                 .width(150.dp)
                 .weight(1f)
+                // 外投影让柱子从背景里浮起来；深色背景上纯黑没效果，用主题的
+                // onSurface 低透明度，边缘才有一圈微光
+                .shadow(
+                    elevation = 18.dp,
+                    shape = shape,
+                    ambientColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    spotColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                )
                 .clip(shape),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -256,12 +265,12 @@ private fun StackedColumn(
                             .background(segmentColor(type, colors)),
                     )
                     if (index != counts.lastIndex) {
-                        // 段间一条 2dp 的背景色细缝，比透明缝干净
+                        // 段间两像素的暗缝 + 下面一段的顶部高光，看着像嵌进去的
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(2.dp)
-                                .background(MiuixTheme.colorScheme.surface),
+                                .background(Color.Black.copy(alpha = 0.22f)),
                         )
                     }
                 }
