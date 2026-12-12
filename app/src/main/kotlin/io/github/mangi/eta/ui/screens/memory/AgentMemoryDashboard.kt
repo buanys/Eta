@@ -67,6 +67,9 @@ private const val SKILL_COLOR = 0xFF3FA88AL     // 技能 / 地点
 private const val LIFE_COLOR = 0xFF9B7BB8L      // 经历 / 社交
 private const val WARM_COLOR = 0xFFB4791EL      // 提醒 / 情绪
 
+/** 柱区高度。高了像进度条，矮了显不出占比，320 是对着截图试出来的。 */
+private val CHART_HEIGHT = 320.dp
+
 private fun typeGroup(type: String): Int = when (type) {
     "factual", "semantic" -> 0
     "procedural", "spatial" -> 1
@@ -119,7 +122,6 @@ internal fun AgentMemoryScreen(
             StockBand(
                 state = state,
                 onOpenType = onOpenType,
-                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -151,13 +153,14 @@ private fun StockBand(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f),
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左 2/3：柱状图，撑满剩余高度
+        // 左 2/3：柱状图。高度固定，不撑满——1:20 的长条不是图表是进度条
         Box(
             modifier = Modifier
                 .weight(2f)
-                .fillMaxHeight(),
+                .height(CHART_HEIGHT),
         ) {
             StackedColumn(counts = counts, colors = colors)
         }
@@ -215,7 +218,7 @@ private fun StackedColumn(
     colors: List<Color>,
 ) {
     val total = remember(counts) { counts.sumOf { it.second }.coerceAtLeast(1) }
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -225,8 +228,8 @@ private fun StackedColumn(
         Text(
             text = "$total",
             style = MiuixTheme.textStyles.title1,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 44.sp,
+            fontWeight = FontWeight.SemiBold,
         )
         Text(
             text = "条记忆",
@@ -234,10 +237,10 @@ private fun StackedColumn(
             fontSize = 11.sp,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         Column(
             modifier = Modifier
-                .width(76.dp)
+                .width(120.dp)
                 .weight(1f)
                 .clip(shape),
         ) {
@@ -247,11 +250,15 @@ private fun StackedColumn(
                         .fillMaxWidth()
                         .weight(count.toFloat().coerceAtLeast(0.35f))
                         .background(segmentColor(type, colors)),
-                ) {
-                    if (index == counts.lastIndex) {
-                        // 最底下那段继续往下延伸，避免 weight 取整后留白
-                        Spacer(Modifier.fillMaxSize())
-                    }
+                )
+                if (index != counts.lastIndex) {
+                    // 段间一条 2dp 的背景色细缝，比透明缝干净
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(MiuixTheme.colorScheme.surface),
+                    )
                 }
             }
         }
