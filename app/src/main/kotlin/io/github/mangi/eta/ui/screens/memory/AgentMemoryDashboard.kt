@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,8 +115,12 @@ internal fun AgentMemoryScreen(
         ) {
             NowBand(state)
             RecentBand(state.activities)
-            Spacer(Modifier.height(20.dp))
-            StockBand(state = state, onOpenType = onOpenType)
+            Spacer(Modifier.height(16.dp))
+            StockBand(
+                state = state,
+                onOpenType = onOpenType,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -130,23 +135,29 @@ internal fun AgentMemoryScreen(
 private fun StockBand(
     state: AgentMemoryUiState,
     onOpenType: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = groupColors()
     val counts = remember(state.entries) {
         state.entries.groupingBy { it.type }.eachCount().toList().sortedByDescending { it.second }
     }
+    Column(modifier = modifier) {
     SectionLabel("存量")
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(10.dp))
     if (counts.isEmpty()) {
         EmptyStock(engineReady = state.engineReady)
         return
     }
-    Row(modifier = Modifier.fillMaxWidth()) {
-        // 左 2/3：柱状图
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f),
+    ) {
+        // 左 2/3：柱状图，撑满剩余高度
         Box(
             modifier = Modifier
                 .weight(2f)
-                .height(184.dp),
+                .fillMaxHeight(),
         ) {
             StackedColumn(counts = counts, colors = colors)
         }
@@ -169,7 +180,7 @@ private fun StockBand(
                         modifier = Modifier
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(colors[typeGroup(type)]),
+                            .background(segmentColor(type, colors)),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -188,13 +199,15 @@ private fun StockBand(
             }
         }
     }
+    }
 }
 
 /**
- * 一根竖着的大柱子，按占比分成几段。
+ * 一根竖着的大柱子，每段的高度由 `weight` 按条数自动分配。
  *
- * 不是八根并排的柱子——那样看不出"总共多少、各占多少"。一整根从下往上堆，
- * 每段高度就是该类型在库里占的比例，柱子顶端一个数字给出总量。
+ * 不用 Canvas：整根柱子在 Column 里 `clip` 一次圆角，每段用 `weight` 分高度，
+ * 圆角、比例、边界全由布局系统算——手绘那版圆角只在顶段、边界差一两个像素，
+ * 看着就是"不对"。
  */
 @Composable
 private fun StackedColumn(
@@ -202,59 +215,59 @@ private fun StackedColumn(
     colors: List<Color>,
 ) {
     val total = remember(counts) { counts.sumOf { it.second }.coerceAtLeast(1) }
+    val shape = RoundedCornerShape(18.dp)
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val barWidth = (size.width * 0.54f).coerceIn(56.dp.toPx(), 88.dp.toPx())
-            val left = (size.width - barWidth) / 2f
-            val corner = CornerRadius(barWidth / 6f, barWidth / 6f)
-            val seam = 1.5.dp.toPx()
-
-            var bottom = size.height
-            counts.forEachIndexed { index, (type, count) ->
-                val rawHeight = size.height * count / total
-                // 最底下一段兜住所有 seams，否则整根柱子会比容器矮
-                val height = if (index == counts.lastIndex) {
-                    bottom
-                } else {
-                    (rawHeight - seam).coerceAtLeast(2.dp.toPx())
-                }
-                val isTop = index == 0
-                val isBottom = index == counts.lastIndex
-                val radius = when {
-                    isTop && isBottom -> corner
-                    isTop -> CornerRadius(corner.x, corner.y)
-                    else -> CornerRadius.Zero
-                }
-                drawRoundRect(
-                    color = colors[typeGroup(type)],
-                    topLeft = Offset(left, bottom - height),
-                    size = Size(barWidth, height),
-                    cornerRadius = radius,
-                )
-                // 底部受伤的话补一个圆角
-                if (isBottom && !isTop) {
-                    drawRoundRect(
-                        color = colors[typeGroup(type)],
-                        topLeft = Offset(left, bottom - corner.y * 2),
-                        size = Size(barWidth, corner.y * 2),
-                        cornerRadius = CornerRadius.Zero,
-                    )
-                }
-                bottom -= height + seam
-            }
-        }
-        // 柱子顶端的总数
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 总量在柱子正上方，不压在柱子里
         Text(
             text = "$total",
             style = MiuixTheme.textStyles.title1,
-            fontSize = 28.sp,
+            fontSize = 32.sp,
             fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 6.dp),
         )
+        Text(
+            text = "条记忆",
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(Modifier.height(14.dp))
+        Column(
+            modifier = Modifier
+                .width(76.dp)
+                .weight(1f)
+                .clip(shape),
+        ) {
+            counts.forEachIndexed { index, (type, count) ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(count.toFloat().coerceAtLeast(0.35f))
+                        .background(segmentColor(type, colors)),
+                ) {
+                    if (index == counts.lastIndex) {
+                        // 最底下那段继续往下延伸，避免 weight 取整后留白
+                        Spacer(Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/**
+ * 同族的两个类型用不同深浅——八种类型、四个色族，
+ * 同族同色的话「经历 22」和「社交 1」在柱子上看不出是两段。
+ */
+private fun segmentColor(type: String, colors: List<Color>): Color {
+    val base = colors[typeGroup(type)]
+    return when (type) {
+        "semantic", "spatial", "social", "affective" -> base.copy(alpha = 0.68f)
+        else -> base
     }
 }
 
