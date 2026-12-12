@@ -37,8 +37,8 @@ class SystemPromptSizeProbe {
             var totalChars = 0
             var totalCjk = 0
             var totalAscii = 0
-            for (index in 0 until messages.length()) {
-                val content = messages.getJSONObject(index).optString("content", "")
+            for (message in messages) {
+                val content = message.content
                 val cjk = content.count { it.code in 0x4E00..0x9FFF }
                 val ascii = content.count { it.code < 128 }
                 val est = estimate(content.length, cjk, ascii)
@@ -46,12 +46,12 @@ class SystemPromptSizeProbe {
                 totalCjk += cjk
                 totalAscii += ascii
                 sb.appendLine(
-                    "msg[$index] chars=${content.length} cjk=$cjk ascii=$ascii est_tokens=$est"
+                    "msg[${messages.indexOf(message)}] chars=${content.length} cjk=$cjk ascii=$ascii est_tokens=$est"
                 )
                 sb.appendLine("   head: " + content.take(60).replace("\n", " "))
             }
             sb.appendLine(
-                "TOTAL root=$rootAvailable messages=${messages.length()} chars=$totalChars " +
+                "TOTAL root=$rootAvailable messages=${messages.size} chars=$totalChars " +
                     "cjk=$totalCjk ascii=$totalAscii est_tokens=${estimate(totalChars, totalCjk, totalAscii)}"
             )
             val out = File("/data/data/com.termux/files/home/Eta/build/system-prompt-size-$rootAvailable.txt")

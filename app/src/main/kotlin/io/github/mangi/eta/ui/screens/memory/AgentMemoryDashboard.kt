@@ -7,14 +7,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,15 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,69 +35,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.memory.MemoryTelemetry
+import io.github.mangi.eta.ui.components.PageBottomSpacer
 import io.github.mangi.eta.ui.components.PageScaffold
+import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
 import io.github.mangi.eta.ui.model.MemoryEntryUi
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-// ─────────────────────────────────────────────────────────────
-// 色板
-//
-// 八种类型归四族。饱和度 50% 上下——40% 那次降过头，看着发脏；
-// 60% 又太艳像调色板。同族第二个类型靠明度差区分。
-// ─────────────────────────────────────────────────────────────
-
-private const val FACT_COLOR = 0xFF6B8FBF
-private const val SKILL_COLOR = 0xFF5A9C8C
-private const val LIFE_COLOR = 0xFF9A8BB0
-private const val WARM_COLOR = 0xFFBE924A
-
-private val CHART_HEIGHT = 300.dp
-private val CHART_WIDTH = 96.dp
-
-private fun typeGroup(type: String): Int = when (type) {
-    "factual", "semantic" -> 0
-    "procedural", "spatial" -> 1
-    "episodic", "social" -> 2
-    else -> 3
-}
-
-private fun groupColors(): List<Color> = listOf(
-    Color(FACT_COLOR),
-    Color(SKILL_COLOR),
-    Color(LIFE_COLOR),
-    Color(WARM_COLOR),
-)
-
-/** 同族的第二个类型压暗一档，八种类型在柱子上才分得清。 */
-private fun segmentColor(type: String, colors: List<Color>): Color {
-    val base = colors[typeGroup(type)]
-    return when (type) {
-        "semantic", "spatial", "social", "affective" -> base.darken(0.16f)
-        else -> base
-    }
-}
-
-private fun Color.darken(amount: Float): Color = Color(
-    red = (red * (1f - amount)).coerceIn(0f, 1f),
-    green = (green * (1f - amount)).coerceIn(0f, 1f),
-    blue = (blue * (1f - amount)).coerceIn(0f, 1f),
-    alpha = alpha,
-)
-
-private fun Color.lighten(amount: Float): Color = Color(
-    red = (red + (1f - red) * amount).coerceIn(0f, 1f),
-    green = (green + (1f - green) * amount).coerceIn(0f, 1f),
-    blue = (blue + (1f - blue) * amount).coerceIn(0f, 1f),
-    alpha = alpha,
-)
 
 private fun typeLabel(type: String): String = when (type) {
     "factual" -> "事实"
@@ -117,7 +66,7 @@ private fun typeLabel(type: String): String = when (type) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 主页
+// 主页（模型 v3）：纯文字。总数、状态、类型列表、刚才的活动
 // ─────────────────────────────────────────────────────────────
 
 @Composable
@@ -126,43 +75,101 @@ internal fun AgentMemoryScreen(
     onOpenType: (String) -> Unit,
     onAction: (AgentMemoryAction) -> Unit,
 ) {
-    PageScaffold(
+    val counts = remember(state.entries) {
+        state.entries.groupingBy { it.type }.eachCount()
+            .toList()
+            .sortedByDescending { it.second }
+    }
+    val recent = state.activities.take(5)
+    ScaffoldPage(
         title = stringResource(R.string.ui_memory_b55ff5),
         onBack = { onAction(AgentMemoryAction.NavigateBack) },
-    ) { paddingValues, _, sidePadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = sidePadding + 20.dp),
-        ) {
-            // 状态行：一行小字，不占地方
-            StatusLine(state)
-            Spacer(Modifier.height(18.dp))
-            // 活动流：最多三条，空了就整块不出现
-            val recent = state.activities.take(3)
-            if (recent.isNotEmpty()) {
-                RecentList(recent)
-                Spacer(Modifier.height(22.dp))
+    ) {
+        item(key = "memory_headline") {
+            Headline(state = state, typeCount = counts.size)
+        }
+        item(key = "memory_profile_title") {
+            SmallTitle("画像")
+        }
+        item(key = "memory_profile") {
+            MemoryGroupCard {
+                if (!state.engineReady) {
+                    BasicComponent(title = "引擎未启动", summary = "启动后可查看")
+                } else if (state.profileFacts.isEmpty() && state.profileContext.isEmpty()) {
+                    BasicComponent(title = "还没有画像", summary = "每 10 轮抽取后从记忆里自动整理")
+                } else {
+                    state.profileFacts.forEach { (name, value) ->
+                        BasicComponent(title = name, summary = value)
+                    }
+                    state.profileContext.forEach { (name, value) ->
+                        BasicComponent(title = name, summary = value)
+                    }
+                }
             }
-            // 柱子区：吃掉剩下的全部高度
-            StockArea(
-                state = state,
-                onOpenType = onOpenType,
-                modifier = Modifier.weight(1f),
-            )
+        }
+        item(key = "memory_types_title") {
+            SmallTitle("类型")
+        }
+        item(key = "memory_types") {
+            MemoryGroupCard {
+                if (counts.isEmpty()) {
+                    BasicComponent(
+                        title = if (state.engineReady) "还没有记忆" else "引擎未启动",
+                        summary = if (state.engineReady) {
+                            "聊几句之后会自动抽取"
+                        } else {
+                            "去设置里的「记忆引擎」预热"
+                        },
+                    )
+                } else {
+                    counts.forEach { (type, count) ->
+                        ArrowPreference(
+                            title = typeLabel(type),
+                            summary = "$count 条",
+                            onClick = { onOpenType(type) },
+                        )
+                    }
+                }
+            }
+        }
+        if (recent.isNotEmpty()) {
+            item(key = "memory_recent_title") {
+                SmallTitle("刚才")
+            }
+            item(key = "memory_recent") {
+                MemoryGroupCard {
+                    recent.forEach { activity ->
+                        ActivityRow(activity)
+                    }
+                }
+            }
+        }
+        item(key = "memory_bottom") {
+            PageBottomSpacer()
         }
     }
 }
 
-// ─────────────────────────────────────────────────────────────
-// 状态行
-// ─────────────────────────────────────────────────────────────
+/** 和设置页的分组卡片一致。 */
+@Composable
+private fun MemoryGroupCard(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
+    ) {
+        content()
+    }
+}
 
-private enum class DotTone { IDLE, ACTIVE, OK, BAD }
+// ─────────────────────────────────────────────────────────────
+// 读数
+// ─────────────────────────────────────────────────────────────
 
 @Composable
-private fun StatusLine(state: AgentMemoryUiState) {
+private fun Headline(state: AgentMemoryUiState, typeCount: Int) {
+    val dim = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val empty = typeCount == 0
     val active = state.inFlight.firstOrNull()
     val engineTone = when {
         !state.engineReady -> DotTone.IDLE
@@ -175,47 +182,78 @@ private fun StatusLine(state: AgentMemoryUiState) {
         "加载失败" -> DotTone.BAD
         else -> DotTone.IDLE
     }
-    val dim = MiuixTheme.colorScheme.onSurfaceVariantSummary
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 28.dp, end = 28.dp, top = 4.dp, bottom = 18.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToneDot(engineTone)
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = if (state.engineReady) "运行中" else "已停止",
-                style = MiuixTheme.textStyles.body2,
-                fontSize = 12.sp,
-                color = dim,
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToneDot(modelTone)
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = if (state.modelState == "未加载") "向量按需加载" else "向量${state.modelState}",
-                style = MiuixTheme.textStyles.body2,
-                fontSize = 12.sp,
-                color = dim,
+        Text(
+            text = if (empty && !state.engineReady) "—" else "${state.entryCount}",
+            style = MiuixTheme.textStyles.title1,
+            fontSize = 56.sp,
+            fontWeight = FontWeight.Light,
+            letterSpacing = (-1).sp,
+            maxLines = 1,
+        )
+        Text(
+            text = when {
+                empty && !state.engineReady -> "引擎未启动"
+                empty -> "还没有记忆"
+                else -> "条记忆 · $typeCount 类"
+            },
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 12.sp,
+            letterSpacing = 1.5.sp,
+            color = dim,
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            StatusItem(engineTone, if (state.engineReady) "引擎 运行中" else "引擎 已停止")
+            StatusItem(
+                modelTone,
+                if (state.modelState == "未加载") "向量 按需加载" else "向量 ${state.modelState}",
             )
         }
         if (active != null) {
+            Spacer(Modifier.height(8.dp))
+            StatusItem(DotTone.ACTIVE, "正在${active.kind.label}", highlight = true)
+        }
+        state.notice?.let { notice ->
+            Spacer(Modifier.height(10.dp))
             Text(
-                text = "正在${active.kind.label}",
+                text = notice,
                 style = MiuixTheme.textStyles.body2,
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.primary,
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.error,
             )
         }
+    }
+}
+
+private enum class DotTone { IDLE, ACTIVE, OK, BAD }
+
+@Composable
+private fun StatusItem(tone: DotTone, label: String, highlight: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ToneDot(tone)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 12.sp,
+            color = if (highlight) {
+                MiuixTheme.colorScheme.primary
+            } else {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            },
+        )
     }
 }
 
 @Composable
 private fun ToneDot(tone: DotTone) {
     if (tone == DotTone.ACTIVE) {
+        // 全页唯一持续动的点
         val transition = rememberInfiniteTransition(label = "breath")
         val radius by transition.animateFloat(
             initialValue = 1.4f,
@@ -229,60 +267,67 @@ private fun ToneDot(tone: DotTone) {
         return
     }
     Box(
-        modifier = Modifier
-            .size(5.dp)
-            .clip(CircleShape)
-            .background(
-                when (tone) {
-                    DotTone.OK -> Color(0xFF6FA37F)
-                    DotTone.BAD -> MiuixTheme.colorScheme.error
-                    else -> MiuixTheme.colorScheme.disabledOnSurface
-                },
-            ),
-    )
+        modifier = Modifier.size(8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(
+                    when (tone) {
+                        DotTone.OK -> Color(0xFF6FA37F)
+                        DotTone.BAD -> MiuixTheme.colorScheme.error
+                        else -> MiuixTheme.colorScheme.disabledOnSurface
+                    },
+                ),
+        )
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
-// 活动流
+// 刚才的活动
 // ─────────────────────────────────────────────────────────────
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
 @Composable
-private fun RecentList(activities: List<MemoryTelemetry.Activity>) {
+private fun ActivityRow(activity: MemoryTelemetry.Activity) {
     val dim = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        activities.forEach { activity ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = clockFormat.format(Instant.ofEpochMilli(activity.startedAt)),
-                    style = MiuixTheme.textStyles.body2,
-                    fontSize = 12.sp,
-                    color = dim,
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = activity.kind.label,
-                    style = MiuixTheme.textStyles.body2,
-                    fontSize = 12.sp,
-                    color = dim,
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = activity.summary,
-                    style = MiuixTheme.textStyles.body2,
-                    fontSize = 12.sp,
-                    color = dim.copy(alpha = 0.7f),
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = if (activity.failed) "失败" else formatDuration(activity.durationMs),
-                    style = MiuixTheme.textStyles.body2,
-                    fontSize = 12.sp,
-                    color = if (activity.failed) MiuixTheme.colorScheme.error else dim,
-                )
-            }
-        }
+    val numberStyle = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = clockFormat.format(Instant.ofEpochMilli(activity.startedAt)),
+            style = numberStyle,
+            fontSize = 12.sp,
+            color = dim,
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = activity.kind.label,
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 12.sp,
+            color = dim,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = activity.summary,
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 12.sp,
+            color = dim.copy(alpha = 0.7f),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = if (activity.failed) "失败" else formatDuration(activity.durationMs),
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 12.sp,
+            color = if (activity.failed) MiuixTheme.colorScheme.error else dim,
+        )
     }
 }
 
@@ -290,171 +335,6 @@ private fun formatDuration(millis: Long): String = when {
     millis < 1000 -> "${millis}ms"
     millis < 60_000 -> "%.1fs".format(millis / 1000.0)
     else -> "${millis / 60_000}m"
-}
-
-// ─────────────────────────────────────────────────────────────
-// 柱子区
-// ─────────────────────────────────────────────────────────────
-
-@Composable
-private fun StockArea(
-    state: AgentMemoryUiState,
-    onOpenType: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = groupColors()
-    val counts = remember(state.entries) {
-        state.entries.groupingBy { it.type }.eachCount()
-            .toList()
-            .sortedByDescending { it.second }
-    }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (counts.isEmpty()) {
-            EmptyStock(engineReady = state.engineReady)
-            return@Column
-        }
-        // 总量：压在柱子上方，字距拉开
-        Text(
-            text = "${state.entryCount}",
-            style = MiuixTheme.textStyles.title1,
-            fontSize = 52.sp,
-            fontWeight = FontWeight.Light,
-            letterSpacing = (-1).sp,
-        )
-        Text(
-            text = "条记忆 · ${counts.size} 类",
-            style = MiuixTheme.textStyles.body2,
-            fontSize = 11.sp,
-            letterSpacing = 1.5.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(Modifier.height(24.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(CHART_HEIGHT),
-            verticalAlignment = Alignment.Top,
-        ) {
-            StackedBar(counts = counts, colors = colors)
-            Spacer(Modifier.width(28.dp))
-            TypeIndex(counts = counts, colors = colors, onOpenType = onOpenType)
-        }
-    }
-}
-
-/**
- * 一根竖柱，每段自带纵向渐变。
- *
- * 不是整根盖一层光——那样段落一多，只有最上面那段像有光。
- * 每段从自身色提亮 18% 渐到压暗 22%，每段都像一块有厚度的板。
- */
-@Composable
-private fun StackedBar(
-    counts: List<Pair<String, Int>>,
-    colors: List<Color>,
-) {
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier = Modifier
-            .width(CHART_WIDTH)
-            .fillMaxHeight()
-            .shadow(
-                elevation = 22.dp,
-                shape = shape,
-                ambientColor = colors[0].copy(alpha = 0.6f),
-                spotColor = colors[0].copy(alpha = 0.6f),
-            )
-            .clip(shape),
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            counts.forEachIndexed { index, (type, count) ->
-                val base = segmentColor(type, colors)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(count.toFloat().coerceAtLeast(0.4f))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    base.lighten(0.18f),
-                                    base,
-                                    base.darken(0.22f),
-                                ),
-                            ),
-                        ),
-                )
-                if (index != counts.lastIndex) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color.Black.copy(alpha = 0.18f)),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** 右侧索引：跟柱子等高，条目均分，点一个进详情。 */
-@Composable
-private fun androidx.compose.foundation.layout.RowScope.TypeIndex(
-    counts: List<Pair<String, Int>>,
-    colors: List<Color>,
-    onOpenType: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxHeight(),
-        verticalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        counts.forEach { (type, count) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onOpenType(type) }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(segmentColor(type, colors)),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = typeLabel(type),
-                    style = MiuixTheme.textStyles.body1,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "$count",
-                    style = MiuixTheme.textStyles.body2,
-                    fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyStock(engineReady: Boolean) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = if (engineReady) "还没有记忆。聊几句之后会自动抽取。" else "引擎未启动，去设置里预热。",
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -467,7 +347,6 @@ internal fun MemoryTypeScreen(
     type: String,
     onBack: () -> Unit,
 ) {
-    val colors = groupColors()
     val entries = remember(state.entries, type) { state.entries.filter { it.type == type } }
     PageScaffold(
         title = "${typeLabel(type)} · ${entries.size} 条",
@@ -481,7 +360,7 @@ internal fun MemoryTypeScreen(
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
-                MemoryRow(entry, colors)
+                MemoryRow(entry)
                 if (index != entries.lastIndex) {
                     HorizontalDivider(
                         thickness = 0.5.dp,
@@ -494,7 +373,7 @@ internal fun MemoryTypeScreen(
 }
 
 @Composable
-private fun MemoryRow(entry: MemoryEntryUi, colors: List<Color>) {
+private fun MemoryRow(entry: MemoryEntryUi) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -508,34 +387,25 @@ private fun MemoryRow(entry: MemoryEntryUi, colors: List<Color>) {
             maxLines = 3,
         )
         Spacer(Modifier.height(5.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(segmentColor(entry.type, colors)),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = buildString {
-                    append(typeLabel(entry.type))
+        Text(
+            text = buildString {
+                append(typeLabel(entry.type))
+                append(" · ")
+                append("${(entry.confidence * 100).toInt()}%")
+                if (entry.createdAt > 0) {
                     append(" · ")
-                    append("${(entry.confidence * 100).toInt()}%")
-                    if (entry.createdAt > 0) {
-                        append(" · ")
-                        append(relativeTime(entry.createdAt))
-                    }
-                    if (entry.accessCount > 0) {
-                        append(" · 召回 ")
-                        append(entry.accessCount)
-                        append(" 次")
-                    }
-                },
-                style = MiuixTheme.textStyles.body2,
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
+                    append(relativeTime(entry.createdAt))
+                }
+                if (entry.accessCount > 0) {
+                    append(" · 召回 ")
+                    append(entry.accessCount)
+                    append(" 次")
+                }
+            },
+            style = MiuixTheme.textStyles.body2,
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
     }
 }
 

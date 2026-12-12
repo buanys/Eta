@@ -27,7 +27,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,8 +41,6 @@ class EtaBackupStreamingTest {
         context.deleteDatabase("eta.db")
         SettingsDataStore.init(context)
         ProviderRepository.init(context)
-        AgentMemoryRepository.init(context)
-        AgentMemoryRepository.replaceAll("")
         runBlocking {
             SettingsDataStore.setSelection(null, null)
             SettingsDataStore.setOfficialModelCatalogRevision(0)
@@ -123,7 +120,6 @@ class EtaBackupStreamingTest {
     fun malformedOrLateInvalidRecordsNeverReplaceExistingData() = runBlocking {
         val dao = EtaDatabase.get(context).conversationDao()
         dao.insertConversations(listOf(conversation("original")))
-        AgentMemoryRepository.replaceAll("原记忆")
         val document = EtaBackupDocument(exportedAt = 0, memoryMd = "新记忆",
             conversations = listOf(conversation("new")),
             messages = listOf(
@@ -141,7 +137,6 @@ class EtaBackupStreamingTest {
             } catch (_: EtaBackupException) { rejected = true }
             assertTrue(rejected)
             assertEquals(listOf("original"), dao.conversationEntities().map { it.id })
-            assertEquals("原记忆", AgentMemoryRepository.snapshot().content)
             assertCleanStaging()
         }
     }

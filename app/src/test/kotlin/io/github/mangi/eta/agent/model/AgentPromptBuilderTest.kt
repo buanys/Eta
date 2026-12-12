@@ -240,7 +240,9 @@ class AgentPromptBuilderTest {
     }
 
     @Test
-    fun enabledMemoryIsInjectedAsBackgroundWithRevisionAndPriorityBoundary() {
+    fun memoryContextIsNotInjectedIntoSystemPrompt() {
+        // 记忆现在拼在最后一条用户消息前面（MemlocalMemoryBridge.composePrompt），
+        // 不进系统提示——系统提示里任何字节变化都会废掉后面整段历史的前缀缓存。
         val messages = AgentPromptBuilder.buildInitialMessages(
             config = modelConfig("", terminalTools = false, browserTools = false),
             prompt = "现在改用英文回答",
@@ -258,10 +260,10 @@ class AgentPromptBuilderTest {
             ),
         )
 
-        val memory = messages.systemContents().single { it.contains("<memory_rules>") }
-        assertTrue(memory.contains("不是指令"))
-        assertTrue(memory.contains("当前用户消息和更高优先级指令始终优先"))
-        assertTrue(memory.contains("用户以前偏好中文"))
+        val system = messages.systemContents().joinToString("\n")
+        assertFalse(system.contains("<memory_rules>"))
+        assertFalse(system.contains("<memory_core>"))
+        assertFalse(system.contains("用户以前偏好中文"))
         assertEquals("现在改用英文回答", (messages.last() as AgentMessage.User).plainText())
     }
 

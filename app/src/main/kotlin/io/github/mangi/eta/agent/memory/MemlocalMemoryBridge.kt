@@ -25,8 +25,8 @@ internal object MemlocalMemoryBridge {
 
     private const val TAG = "MemoryRecall"
 
-    /** 单人使用先固定一个作用域；将来做多角色时，这里换成会话或角色 id。 */
-    private const val SCOPE = "main"
+    /** 召回和写入必须是同一个作用域，直接引用引擎那边的常量，不再各写一份。 */
+    private const val SCOPE = MemlocalEngine.DEFAULT_SCOPE
 
     /** 最多召回几条。多了会挤占上下文，也更容易混进无关内容。 */
     private const val RECALL_LIMIT = 6

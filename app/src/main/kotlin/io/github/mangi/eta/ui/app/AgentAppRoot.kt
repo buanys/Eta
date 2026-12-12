@@ -1025,11 +1025,6 @@ fun AgentAppRoot(
                 onAction = { action ->
                     when (action) {
                         AgentMemoryAction.NavigateBack -> onPop()
-                        is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
-                        is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
-                        AgentMemoryAction.Save -> memory.saveMemory()
-                        AgentMemoryAction.Clear -> memory.clearMemory()
-                        AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
                     }
                 },
             )

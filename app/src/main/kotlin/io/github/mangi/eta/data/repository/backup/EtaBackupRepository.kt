@@ -343,8 +343,12 @@ internal object EtaBackupRepository {
 private fun readMemoryEngineDb(context: Context): String = runCatching {
     io.github.mangi.eta.agent.memory.MemlocalEngine.close()
     val file = File(File(context.filesDir, "memlocal"), "memory.db")
-    if (!file.isFile) return@runCatching ""
-    Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+    // 关引擎是为了让 SQLite 落盘，读完立刻开回来——否则接下来那一轮召回声东击西地落空
+    try {
+        if (!file.isFile) "" else Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+    } finally {
+        io.github.mangi.eta.agent.memory.MemlocalEngine.open(context)
+    }
 }.getOrDefault("")
 
 /**

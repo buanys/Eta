@@ -63,6 +63,8 @@ internal class AgentMemoryStore(
                 modelState = BgeEmbedder.stateLabel,
                 notice = if (loaded.ok) null else loaded.error,
                 contextBlock = if (loaded.entries.isEmpty()) "" else "${loaded.entries.size} 条",
+                profileFacts = loaded.facts,
+                profileContext = loaded.context,
             )
         }
     }
@@ -72,6 +74,8 @@ internal class AgentMemoryStore(
         val count: Int = 0,
         val entries: List<MemoryEntryUi> = emptyList(),
         val error: String? = null,
+        val facts: List<Pair<String, String>> = emptyList(),
+        val context: List<Pair<String, String>> = emptyList(),
     )
 
     private fun loadAll(): Loaded = runCatching {
@@ -98,27 +102,31 @@ internal class AgentMemoryStore(
                 accessCount = item.optInt("access_count", 0),
             )
         }
-        Loaded(ok = true, count = MemlocalEngine.count(), entries = entries)
+        Loaded(
+            ok = true,
+            count = MemlocalEngine.count(),
+            entries = entries,
+            facts = readProfileMap("static_facts"),
+            context = readProfileMap("dynamic_context"),
+        )
     }.getOrElse { throwable ->
         Log.w("AgentMemoryStore", "读取记忆失败", throwable)
         Loaded(ok = false, error = throwable.message?.take(80))
     }
 
-    // 下面几个保留签名：仪表盘不提供手动编辑。
-
-    fun updateMemoryDraft(@Suppress("UNUSED_PARAMETER") content: String) = Unit
-
-    fun setMemoryEnabled(@Suppress("UNUSED_PARAMETER") enabled: Boolean) = Unit
-
-    fun saveMemory() = Unit
-
-    fun clearMemory() = Unit
-
-    fun dismissMemoryNotice() {
-        memoryState = memoryState.copy(notice = null)
+    /** 画像是一张「标签 → 一句话」的表，按引擎给的顺序取出来。 */
+    private fun readProfileMap(key: String): List<Pair<String, String>> {
+        val outcome = MemlocalEngine.execute(
+            "get_profile",
+            JSONObject().put("user_id", MemlocalEngine.DEFAULT_SCOPE),
+        )
+        if (!outcome.success) return emptyList()
+        return runCatching {
+            val map = JSONObject(outcome.content).optJSONObject(key) ?: return emptyList()
+            map.keys().asSequence().mapNotNull { name ->
+                map.optString(name).trim().takeIf { it.isNotEmpty() }?.let { name to it }
+            }.toList()
+        }.getOrDefault(emptyList())
     }
 
-    companion object {
-        const val MAX_FILE_BYTES = 1024 * 1024
-    }
 }

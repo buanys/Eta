@@ -43,10 +43,17 @@ internal class MemoryProfileBuilder(
      */
     fun rebuildBlocking(memories: List<String>): Boolean {
         val token = MemoryTelemetry.begin(MemoryTelemetry.Kind.PROFILE)
-        val ok = try {
-            doRebuild(memories)
+        var ok = false
+        try {
+            ok = doRebuild(memories)
         } finally {
-            MemoryTelemetry.finish(MemoryTelemetry.Kind.PROFILE, token, "已更新")
+            // 失败也要如实写，别在界面上显示「已更新」
+            MemoryTelemetry.finish(
+                MemoryTelemetry.Kind.PROFILE,
+                token,
+                if (ok) "已更新" else "没生成",
+                failed = !ok,
+            )
         }
         return ok
     }

@@ -20,8 +20,14 @@ internal object MemlocalEngine {
     private const val DB_DIR = "memlocal"
     private const val DB_NAME = "memory.db"
 
-    /** 单人使用先固定一个作用域；多角色时按会话或角色区分。 */
-    const val DEFAULT_SCOPE = "main"
+    /**
+     * 单人使用先固定一个作用域；多角色时按会话或角色区分。
+     *
+     * 引擎自己**没有**默认 user_id：不传就落空串，之后按 "default" 查永远查不到。
+     * 12-12 真机就是这里错配：写入没传、召回查 "main"，库里 78 条一条也召不回。
+     * 所以写入和读取都必须显式带上同一个值。
+     */
+    const val DEFAULT_SCOPE = "default"
 
     @Volatile
     private var handle: Long = 0
@@ -85,7 +91,14 @@ internal object MemlocalEngine {
             put("arguments", arguments)
         }
         val raw = if (useLlm) {
-            MemlocalNative.executeToolWithLlm(current, call.toString())
+            // 把本地时区带进去，引擎用它解析「明天下午」这类相对时间
+            val zone = java.util.TimeZone.getDefault()
+            MemlocalNative.executeToolWithLlm(
+                current,
+                call.toString(),
+                zone.getOffset(System.currentTimeMillis()) / 60_000,
+                zone.id,
+            )
         } else {
             MemlocalNative.executeTool(current, call.toString())
         } ?: return Outcome(false, MemlocalNative.lastError().ifBlank { "工具执行返回空" })
@@ -100,11 +113,15 @@ internal object MemlocalEngine {
      *
      * @param preserveSource 是否同时把原文段落存成 episodic，建议开——抽取会丢细节
      */
-    fun addMemories(text: String, preserveSource: Boolean = true): Outcome =
+    fun addMemories(text: String, sessionId: String? = null, preserveSource: Boolean = true): Outcome =
         executeWithLlm(
             "add_memories",
             JSONObject().apply {
                 put("text", text)
+                // 显式带上 scope：引擎没有默认值，不传就落空串，召回按 "default" 查永远查不到
+                put("user_id", DEFAULT_SCOPE)
+                // 会话 id 决定引擎建不建会话边和会话摘要；不传这两块永远是空的
+                if (!sessionId.isNullOrBlank()) put("session_id", sessionId)
                 if (preserveSource) put("preserve_source", true)
             },
         )

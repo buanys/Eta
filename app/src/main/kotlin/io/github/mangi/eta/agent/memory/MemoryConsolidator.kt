@@ -77,13 +77,23 @@ internal class MemoryConsolidator(
                 continue
             }
 
-            // 先写新的，成功了才删旧的
-            if (!MemlocalEngine.addMemory(summary, type = "episodic", confidence = 0.95).success) {
+            // 先写新的，成功了才删旧的。
+            //
+            // 类型用 semantic 而不是 episodic：聚类池只收 episodic，摘要也是 episodic 的话
+            // 下一轮又会被当成簇成员，反复合并——引擎里本来有个 metadata.consolidated 标记
+            // 用来防这个，但全仓库没有任何地方写它。
+            val written = MemlocalEngine.addMemory(summary, type = "semantic", confidence = 0.95)
+            if (!written.success) {
                 Log.w(TAG, "第 $i 簇写入失败，原样保留")
                 continue
             }
+            // add_memory 命中语义去重时（相似度 > 0.85）不是新增，而是覆盖旧条目并返回它的 id。
+            // 那个 id 很可能就在簇里——照着删就等于把刚写进去的合并结果删掉。
+            val newId = runCatching { JSONObject(written.content).optString("id") }.getOrDefault("")
             for (j in 0 until ids.length()) {
-                MemlocalEngine.execute("delete_memory", JSONObject().put("memory_id", ids.optString(j)))
+                val id = ids.optString(j)
+                if (id.isEmpty() || id == newId) continue
+                MemlocalEngine.execute("delete_memory", JSONObject().put("memory_id", id))
             }
             merged++
             Log.i(TAG, "第 $i 簇：${texts.size} 条 → 1 条")

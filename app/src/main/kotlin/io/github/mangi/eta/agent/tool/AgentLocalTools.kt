@@ -419,17 +419,6 @@ internal class AgentLocalTools(
     }
 
     /**
-     * 记忆工具统一入口。
-     *
-     * 底层是条目化的 [MemoryRepository]（独立 memory.db），scope 在构造时绑定，
-     * 调用方无法漏传。`execute()` 不是 suspend，这里用 runBlocking 包一层——
-     * 单次本地查询，开销可忽略。
-     *
-     * source 的判定：模型的推断只能落 inference（上限 0.5）；其余 kind 视为
-     * 用户在转述自己的事实，标 user、置信度封顶 0.9。这样模型无法把自己的
-     * 猜测写成不可动摇的事实——那条路只留给用户确认。
-     */
-    /**
      * 记忆五件套。底层全部走 memlocal 引擎（CozoDB + 本地向量），
      * 和每轮的自动召回是同一个库——不再有第二套 memory.db。
      */
@@ -504,7 +493,12 @@ internal class AgentLocalTools(
                             "不要写「明天」「下周三」这类相对说法——系统没有定时器，只有绝对时间才会被检查到。",
                     )
                     else -> {
-                        val outcome = engine.execute("add_reminder", args)
+                        // 必须补 user_id：引擎按 user_id 过滤提醒，不传就写成 None，
+                        // 之后 prepare_context 拿 "default" 去查永远查不到——
+                        // 提醒建得进去、永远触发不了，和召回 0 条是同一个病。
+                        val payload = JSONObject(args.toString())
+                            .put("user_id", io.github.mangi.eta.agent.memory.MemlocalEngine.DEFAULT_SCOPE)
+                        val outcome = engine.execute("add_reminder", payload)
                         if (outcome.success) {
                             outcome.content
                         } else {

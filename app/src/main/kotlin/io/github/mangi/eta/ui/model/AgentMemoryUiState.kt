@@ -39,6 +39,10 @@ data class AgentMemoryUiState(
     val activities: List<io.github.mangi.eta.agent.memory.MemoryTelemetry.Activity> = emptyList(),
     /** 正在进行中的活动。 */
     val inFlight: List<io.github.mangi.eta.agent.memory.MemoryTelemetry.InFlight> = emptyList(),
+    /** 用户画像：长期稳定的事实（称呼、城市、偏好……）。键是标签，值是一句话。 */
+    val profileFacts: List<Pair<String, String>> = emptyList(),
+    /** 用户画像：近期状态（在做的项目、最近关注的事）。 */
+    val profileContext: List<Pair<String, String>> = emptyList(),
 ) {
     val hasUnsavedChanges: Boolean get() = draft != savedContent
     val canSave: Boolean

@@ -317,6 +317,8 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_exec
     _class: JClass,
     handle: jlong,
     call_json: JString,
+    tz_offset_minutes: jint,
+    tz_name: JString,
 ) -> jstring {
     clear_error();
     if handle == 0 {
@@ -324,6 +326,14 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_exec
         return std::ptr::null_mut();
     }
     let json = match jstring_to_rust(&mut env, &call_json) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return std::ptr::null_mut();
+        }
+    };
+    // 本地时区：不给的话引擎会拿印度时区（+5:30）解析「明天下午」这类相对时间
+    let timezone = match jstring_to_rust(&mut env, &tz_name) {
         Ok(v) => v,
         Err(e) => {
             set_error(e);
@@ -343,7 +353,13 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_exec
             serde_json::from_str(&json).map_err(|e| format!("解析 ToolCall 失败: {e}"))?;
         let engine = unsafe { &*(handle as *const MemlocalEngine) };
         let provider = JniEmbedding { vm };
-        let result = engine.execute_tool_with_llm(&call, &provider, &provider);
+        let result = engine.execute_tool_with_llm(
+            &call,
+            &provider,
+            &provider,
+            tz_offset_minutes,
+            &timezone,
+        );
         serde_json::to_string(&result).map_err(|e| format!("序列化 ToolResult 失败: {e}"))
     });
 

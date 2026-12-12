@@ -87,7 +87,12 @@ internal object MemoryIngestor {
                 MemoryTelemetry.finish(
                     MemoryTelemetry.Kind.INGEST,
                     token,
-                    "${MemlocalEngine.count()} 条",
+                    if (result.success) {
+                        "${MemlocalEngine.count()} 条"
+                    } else {
+                        // 失败时把原因带上，界面上就能看到，不用再去翻日志
+                        result.content.ifBlank { "失败" }.take(40)
+                    },
                     failed = !result.success,
                 )
                 Log.i(

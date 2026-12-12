@@ -183,8 +183,8 @@ class AgentToolCatalogTest {
         assertEquals(200, properties.getJSONObject("content").getInt("maxLength"))
         assertEquals(
             listOf(
-                "fact", "preference", "constraint", "authorization", "taboo", "inference",
-                "event", "promise", "moment", "self", "opinion",
+                "factual", "episodic", "semantic", "procedural",
+                "social", "spatial", "prospective", "affective",
             ),
             properties.getJSONObject("kind").getJSONArray("enum").stringValues(),
         )
