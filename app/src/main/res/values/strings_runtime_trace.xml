@@ -67,6 +67,7 @@
     <string name="trace_arg_summarize_bills">Summarize bills</string>
     <string name="trace_arg_preparing">Preparing</string>
     <string name="trace_arg_memory_recall">Memory recall</string>
+    <string name="trace_arg_memory_remind">Set reminder</string>
     <string name="trace_arg_subagent_save">Save subagent</string>
     <string name="trace_arg_subagent_delete">Delete subagent</string>
     <string name="trace_arg_subagent_get">Read subagent</string>

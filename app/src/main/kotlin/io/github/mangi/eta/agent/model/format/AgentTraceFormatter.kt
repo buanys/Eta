@@ -123,6 +123,8 @@ internal class AgentTraceFormatter {
                             AppStrings.get(R.string.trace_arg_read_personal_item, "读取检索详情")
                         "summarize_bills" ->
                             AppStrings.get(R.string.trace_arg_summarize_bills, "汇总账单")
+                        "memory_remind" ->
+                            AppStrings.get(R.string.trace_arg_memory_remind, "设提醒")
                         io.github.mangi.eta.agent.memory.MemlocalMemoryBridge.TOOL_NAME -> {
                             val injected = runCatching {
                                 JSONObject(toolCall.argumentsJson).optInt("count")

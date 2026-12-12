@@ -67,6 +67,7 @@
     <string name="trace_arg_summarize_bills">彙總帳單</string>
     <string name="trace_arg_preparing">準備執行</string>
     <string name="trace_arg_memory_recall">召回記憶</string>
+    <string name="trace_arg_memory_remind">設提醒</string>
     <string name="trace_arg_subagent_save">儲存 Subagent</string>
     <string name="trace_arg_subagent_delete">刪除 Subagent</string>
     <string name="trace_arg_subagent_get">讀取 Subagent</string>
