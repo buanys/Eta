@@ -529,6 +529,7 @@ private fun TopBarOverflowMenu(
 @Composable
 private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.Home, is AppRoute.Browser -> ""
+    is AppRoute.MemoryType -> stringResource(R.string.ui_memory_b55ff5)
     is AppRoute.Plugins -> stringResource(R.string.route_plugins)
     is AppRoute.PluginDetail, is AppRoute.PluginPanel -> stringResource(R.string.route_plugins)
     is AppRoute.UsageStats -> stringResource(R.string.usage_stats_title)

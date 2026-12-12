@@ -113,6 +113,7 @@ import io.github.mangi.eta.ui.screens.mcp.McpServerCallsScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerHostScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
+import io.github.mangi.eta.ui.screens.memory.MemoryTypeScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.projects.MoveToProjectSheet
 import io.github.mangi.eta.ui.screens.projects.ProjectEditorSheet
@@ -1007,12 +1008,20 @@ fun AgentAppRoot(
                 onImport = agentState::importBackup,
             )
         }
+        secondaryEntry<AppRoute.MemoryType>(swipeDismiss, showTopBarBackButton) { route ->
+            MemoryTypeScreen(
+                state = memory.memoryState,
+                type = route.type,
+                onBack = onPop,
+            )
+        }
         secondaryEntry<AppRoute.Memory>(swipeDismiss, showTopBarBackButton) {
             LaunchedEffect(Unit) {
                 memory.refreshMemory()
             }
             AgentMemoryScreen(
                 state = memory.memoryState,
+                onOpenType = { type -> onPush(AppRoute.MemoryType(type)) },
                 onAction = { action ->
                     when (action) {
                         AgentMemoryAction.NavigateBack -> onPop()
@@ -1928,6 +1937,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.SpeechOss,
     AppRoute.DataBackup,
     AppRoute.Memory,
+    is AppRoute.MemoryType,
     AppRoute.LinuxEnvironment,
     AppRoute.SharedFolders,
     is AppRoute.LinuxFiles,

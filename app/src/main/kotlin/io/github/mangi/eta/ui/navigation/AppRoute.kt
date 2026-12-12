@@ -105,6 +105,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object Memory : AppRoute
 
+    /** 某一类记忆的详细列表。 */
+    @Serializable
+    data class MemoryType(val type: String) : AppRoute
+
     @Serializable
     data object LinuxEnvironment : AppRoute
 

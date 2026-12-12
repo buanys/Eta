@@ -99,63 +99,161 @@ private fun typeLabel(type: String): String = when (type) {
 @Composable
 internal fun AgentMemoryScreen(
     state: AgentMemoryUiState,
+    onOpenType: (String) -> Unit,
     onAction: (AgentMemoryAction) -> Unit,
 ) {
-    var selectedType by remember { mutableStateOf<String?>(null) }
-    val colors = groupColors()
-    val entries = remember(state.entries, selectedType) {
-        if (selectedType == null) state.entries else state.entries.filter { it.type == selectedType }
-    }
-
     PageScaffold(
         title = stringResource(R.string.ui_memory_b55ff5),
         onBack = { onAction(AgentMemoryAction.NavigateBack) },
     ) { paddingValues, _, sidePadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .padding(horizontal = sidePadding + 16.dp),
+        ) {
+            NowBand(state)
+            RecentBand(state.activities)
+            Spacer(Modifier.height(20.dp))
+            StockBand(state = state, onOpenType = onOpenType)
+        }
+    }
+}
+
+/**
+ * 「存量」带：左边柱状图，右边类型索引。
+ *
+ * 左边 2/3 是八根柱子，高度按条数归一化；右边 1/3 只有文字——名字和条数，
+ * 点进去看该类型的完整列表。柱状图只负责"一眼看出分布"，细节交给列表页。
+ */
+@Composable
+private fun StockBand(
+    state: AgentMemoryUiState,
+    onOpenType: (String) -> Unit,
+) {
+    val colors = groupColors()
+    val counts = remember(state.entries) {
+        state.entries.groupingBy { it.type }.eachCount().toList().sortedByDescending { it.second }
+    }
+    SectionLabel("存量")
+    Spacer(Modifier.height(12.dp))
+    if (counts.isEmpty()) {
+        EmptyStock(engineReady = state.engineReady)
+        return
+    }
+    Row(modifier = Modifier.fillMaxWidth()) {
+        // 左 2/3：柱状图
+        Box(
+            modifier = Modifier
+                .weight(2f)
+                .height(184.dp),
+        ) {
+            CountBarChart(counts = counts, colors = colors)
+        }
+        Spacer(Modifier.width(16.dp))
+        // 右 1/3：类型索引，只有文字
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            counts.forEach { (type, count) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onOpenType(type) }
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(colors[typeGroup(type)]),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = typeLabel(type),
+                        style = MiuixTheme.textStyles.body2,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = count.toString(),
+                        style = MiuixTheme.textStyles.body2,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 八根柱子。Canvas 手绘，不引图表库。 */
+@Composable
+private fun CountBarChart(
+    counts: List<Pair<String, Int>>,
+    colors: List<Color>,
+) {
+    val maxCount = remember(counts) { counts.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1 }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val slot = size.width / counts.size
+        val barWidth = (slot * 0.44f).coerceAtMost(28.dp.toPx())
+        val gap = (size.height * 0.12f).coerceAtMost(18.dp.toPx())
+        val baseline = size.height - 1.dp.toPx()
+
+        // 基线
+        drawLine(
+            color = Color(0x22808080),
+            start = Offset(0f, baseline),
+            end = Offset(size.width, baseline),
+            strokeWidth = 1.dp.toPx(),
+        )
+
+        counts.forEachIndexed { index, (type, count) ->
+            val ratio = count.toFloat() / maxCount
+            val height = (size.height - gap) * ratio
+            val left = slot * index + (slot - barWidth) / 2f
+            drawRoundRect(
+                color = colors[typeGroup(type)],
+                topLeft = Offset(left, baseline - height),
+                size = Size(barWidth, height),
+                cornerRadius = CornerRadius(barWidth / 2.4f, barWidth / 2.4f),
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// 类型详情页
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+internal fun MemoryTypeScreen(
+    state: AgentMemoryUiState,
+    type: String,
+    onBack: () -> Unit,
+) {
+    val colors = groupColors()
+    val entries = remember(state.entries, type) {
+        state.entries.filter { it.type == type }
+    }
+    PageScaffold(
+        title = "${typeLabel(type)} · ${entries.size} 条",
+        onBack = onBack,
+    ) { paddingValues, _, sidePadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = sidePadding + 16.dp,
-                end = sidePadding + 16.dp,
-                top = 4.dp,
-                bottom = 32.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
+                .padding(paddingValues)
+                .padding(horizontal = sidePadding + 16.dp),
         ) {
-            // ── 现在 ──
-            item(key = "now") {
-                NowBand(state)
-            }
-            // ── 刚才 ──
-            item(key = "recent") {
-                RecentBand(state.activities)
-            }
-            // ── 存量 ──
-            item(key = "stock-header") {
-                StockHeader(state, selectedType) { selectedType = null }
-            }
-            if (state.entries.isNotEmpty()) {
-                item(key = "bar") {
-                    TypeBar(
-                        entries = state.entries,
-                        colors = colors,
-                        selected = selectedType,
-                        onSelect = { type -> selectedType = if (selectedType == type) null else type },
-                    )
-                    LegendRow(entries = state.entries, colors = colors)
-                }
-            }
-            if (entries.isEmpty() && !state.isLoading) {
-                item(key = "empty") {
-                    EmptyStock(engineReady = state.engineReady)
-                }
-            }
             itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
                 MemoryRow(entry, colors)
                 if (index != entries.lastIndex) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 0.dp),
                         thickness = 0.5.dp,
                         color = MiuixTheme.colorScheme.dividerLine,
                     )
@@ -363,83 +461,6 @@ private fun StockHeader(state: AgentMemoryUiState, selected: String?, onClear: (
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-        }
-    }
-}
-
-/** 堆叠色条。Canvas 手绘，不引图表库。 */
-@Composable
-private fun TypeBar(
-    entries: List<MemoryEntryUi>,
-    colors: List<Color>,
-    selected: String?,
-    onSelect: (String) -> Unit,
-) {
-    val counts = remember(entries) {
-        entries.groupingBy { it.type }.eachCount().toList().sortedByDescending { it.second }
-    }
-    val total = counts.sumOf { it.second }.coerceAtLeast(1)
-    val trackColor = MiuixTheme.colorScheme.disabledOnSurface
-
-    // 命中区做到 44dp，视觉只有 10dp
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            counts.forEach { (type, count) ->
-                val weight = count.toFloat() / total
-                Box(
-                    modifier = Modifier
-                        .weight(weight)
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(
-                            colors[typeGroup(type)].copy(
-                                alpha = if (selected == null || selected == type) 1f else 0.25f,
-                            ),
-                        )
-                        .clickable { onSelect(type) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LegendRow(entries: List<MemoryEntryUi>, colors: List<Color>) {
-    val counts = remember(entries) {
-        entries.groupingBy { it.type }.eachCount().toList().sortedByDescending { it.second }
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        counts.take(5).forEach { (type, count) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(colors[typeGroup(type)]),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "${typeLabel(type)} $count",
-                    style = MiuixTheme.textStyles.body2,
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
         }
     }
 }
