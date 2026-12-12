@@ -165,6 +165,7 @@ import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.ui.state.TerminalProjectTarget
 import io.github.mangi.eta.ui.state.AgentAppState
 import io.github.mangi.eta.ui.state.ArchivedConversationRequest
 import io.github.mangi.eta.ui.state.CharacterLibraryViewModel
@@ -447,6 +448,14 @@ fun AgentAppRoot(
         navigator.push(route)
     }
 
+    /** 从项目进入终端时新会话落在项目目录并复用该项目的会话；无项目入口只清除项目上下文。 */
+    fun openTerminal(project: Project?) {
+        val target = project?.let { TerminalProjectTarget.of(context, it) }
+        appViewModel.terminalStore.focusProject(target)
+        appViewModel.consoleStore.focusProject(target)
+        pushRoute(AppRoute.Terminal)
+    }
+
     fun popRoute() {
         suppressNavTransition = false
         if (!navigator.pop()) {
@@ -514,7 +523,7 @@ fun AgentAppRoot(
             onDismissConversationPane = { conversationPaneOpen = false },
             onSearchConversations = { query -> agentState.updateSearchQuery(query) },
             onNewConversation = { createConversation() },
-            onOpenTerminal = { pushRoute(AppRoute.Terminal) },
+            onOpenTerminal = { openTerminal(currentProject) },
             onOpenBrowser = { openConversationBrowser() },
             onSelectConversation = { conversationId -> selectConversation(conversationId) },
             onConversationTogglePin = { conversation ->
@@ -1282,7 +1291,7 @@ fun AgentAppRoot(
                                                     )
                                                 },
                                                 onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
-                                                onOpenTerminal = { pushRoute(AppRoute.Terminal) },
+                                                onOpenTerminal = { openTerminal(project) },
                                                 modifier = emptyModifier,
                                             )
                                         }
@@ -1714,7 +1723,7 @@ fun AgentAppRoot(
                     name = draft.name,
                     workingDirKind = draft.workingDirKind,
                     workingDirPath = draft.workingDirPath,
-                    createWorkspaceDirIfMissing = draft.createWorkspaceDirIfMissing,
+                    createDirIfMissing = draft.createDirIfMissing,
                     openAfterCreate = request.openAfterCreate,
                     moveConversationIds = request.moveConversationIdsAfterCreate,
                     onCreated = { created ->
@@ -1740,7 +1749,7 @@ fun AgentAppRoot(
                         workingDirKind = draft.workingDirKind,
                         workingDirPath = draft.workingDirPath,
                     ),
-                    createWorkspaceDirIfMissing = draft.createWorkspaceDirIfMissing,
+                    createDirIfMissing = draft.createDirIfMissing,
                 )
                 request.onCompleted()
             }
