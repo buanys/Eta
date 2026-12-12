@@ -81,7 +81,9 @@ internal object MemoryIngestor {
                 }
                 val started = System.currentTimeMillis()
                 val token = MemoryTelemetry.begin(MemoryTelemetry.Kind.INGEST)
-                val result = MemlocalEngine.addMemories(transcript)
+                // preserveSource = false：那一项会把原文按空行分段、每段存成一条
+                // episodic，结果列表里全是对话原话和工具输出，不是记忆。
+                val result = MemlocalEngine.addMemories(transcript, preserveSource = false)
                 MemoryTelemetry.finish(
                     MemoryTelemetry.Kind.INGEST,
                     token,

@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -46,6 +46,7 @@ import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
 import io.github.mangi.eta.ui.model.MemoryEntryUi
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Duration
@@ -57,8 +58,13 @@ import java.time.format.DateTimeFormatter
 // 四色族：八种记忆类型归到四组，提醒和情绪用固定暖色，不跟主题走
 // ─────────────────────────────────────────────────────────────
 
-private const val PROSPECTIVE_COLOR = 0xFFB4791EL
-private const val AFFECTIVE_COLOR = 0xFFE8B04BL
+// 四个色族全部硬编码，不跟主题走。
+// 跟主题走的话，某些主题下 primary 和 secondaryContainer 的色相几乎一样，
+// 堆叠条会糊成一整块——实测过一次，左边两段看不出分界。
+private const val FACT_COLOR = 0xFF4A90D9L      // 事实 / 知识
+private const val SKILL_COLOR = 0xFF3FA88AL     // 技能 / 地点
+private const val LIFE_COLOR = 0xFF9B7BB8L      // 经历 / 社交
+private const val WARM_COLOR = 0xFFB4791EL      // 提醒 / 情绪
 
 private fun typeGroup(type: String): Int = when (type) {
     "factual", "semantic" -> 0
@@ -67,16 +73,12 @@ private fun typeGroup(type: String): Int = when (type) {
     else -> 3
 }
 
-@Composable
-private fun groupColors(): List<Color> {
-    val scheme = MiuixTheme.colorScheme
-    return listOf(
-        scheme.primary,
-        scheme.onTertiaryContainer,
-        scheme.secondaryContainer,
-        Color(PROSPECTIVE_COLOR),
-    )
-}
+private fun groupColors(): List<Color> = listOf(
+    Color(FACT_COLOR),
+    Color(SKILL_COLOR),
+    Color(LIFE_COLOR),
+    Color(WARM_COLOR),
+)
 
 private fun typeLabel(type: String): String = when (type) {
     "factual" -> "事实"
@@ -149,8 +151,15 @@ internal fun AgentMemoryScreen(
                     EmptyStock(engineReady = state.engineReady)
                 }
             }
-            items(entries, key = { it.id }) { entry ->
+            itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
                 MemoryRow(entry, colors)
+                if (index != entries.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 0.dp),
+                        thickness = 0.5.dp,
+                        color = MiuixTheme.colorScheme.dividerLine,
+                    )
+                }
             }
         }
     }
@@ -183,7 +192,12 @@ private fun NowBand(state: AgentMemoryUiState) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusUnit("引擎", engineValue, engineTone)
-            StatusUnit("模型", state.modelState, modelTone)
+            StatusUnit(
+                label = "模型",
+                // 懒加载是设计不是故障，别让「未加载」看起来像出错
+                value = if (state.modelState == "未加载") "按需加载" else state.modelState,
+                tone = modelTone,
+            )
             StatusUnit("库", "${state.entryCount} 条", DotTone.IDLE, showDot = false)
         }
         if (active != null) {
