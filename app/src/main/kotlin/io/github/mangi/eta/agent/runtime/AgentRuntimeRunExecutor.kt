@@ -562,7 +562,13 @@ internal class AgentRuntimeRunExecutor(
                         round = 0,
                         toolCallId = recallCallId,
                         name = io.github.mangi.eta.agent.memory.MemlocalMemoryBridge.TOOL_NAME,
-                        resultSummary = "注入 ${recall.count} 条",
+                        resultSummary = buildString {
+                            append("注入 ").append(recall.count).append(" 条")
+                            val preview = recall.titles
+                                .take(3)
+                                .joinToString(" / ") { it.take(14) }
+                            if (preview.isNotBlank()) append(" · ").append(preview)
+                        },
                         imageCount = 0,
                         imageBytes = 0,
                         success = true,
@@ -728,7 +734,6 @@ internal class AgentRuntimeRunExecutor(
                 appContext,
                 request.effectiveModelSessionId,
                 completedRequest.history,
-                result.content,
             )
         }.onFailure { throwable ->
             AndroidAgentLogger.warnThrottled("agent_memory_ingest_failed") {

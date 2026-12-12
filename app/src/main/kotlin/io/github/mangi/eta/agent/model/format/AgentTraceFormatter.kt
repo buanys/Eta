@@ -126,11 +126,20 @@ internal class AgentTraceFormatter {
                         "memory_remind" ->
                             AppStrings.get(R.string.trace_arg_memory_remind, "设提醒")
                         io.github.mangi.eta.agent.memory.MemlocalMemoryBridge.TOOL_NAME -> {
-                            val injected = runCatching {
-                                JSONObject(toolCall.argumentsJson).optInt("count")
-                            }.getOrDefault(0)
+                            val json = runCatching {
+                                JSONObject(toolCall.argumentsJson)
+                            }.getOrNull()
+                            val injected = json?.optInt("count") ?: 0
+                            val titles = json?.optJSONArray("titles")
+                            val preview = (0 until (titles?.length() ?: 0))
+                                .mapNotNull { index ->
+                                    titles?.optString(index)?.takeIf { it.isNotBlank() }
+                                }
+                                .take(3)
+                                .joinToString(" / ") { it.take(12) }
                             AppStrings.get(R.string.trace_arg_memory_recall, "召回记忆") +
-                                " · " + injected + " 条"
+                                " · " + injected + " 条" +
+                                if (preview.isNotBlank()) " · $preview" else ""
                         }
                         else -> null
                     }

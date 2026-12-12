@@ -32,8 +32,18 @@ internal object MemoryIngestor {
      */
     private val extractedUpTo = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    /** 抽了第几轮。用来决定什么时候重建画像——不是每轮都重建，那要多一次模型调用。 */
-    private val ingestRound = java.util.concurrent.atomic.AtomicInteger(0)
+    /**
+     * 抽了第几轮。**存盘**——只在内存里的话，装一次包就归零，
+     * 十轮的门槛永远等不到（实测：画像一次都没生成过，就是这个原因）。
+     */
+    private const val PREF_ROUND = "memory_ingest_round"
+
+    private fun bumpRound(context: Context): Int {
+        val prefs = context.getSharedPreferences("memory_ingest", Context.MODE_PRIVATE)
+        val next = prefs.getInt(PREF_ROUND, 0) + 1
+        prefs.edit().putInt(PREF_ROUND, next).apply()
+        return next
+    }
 
     /** 每这么多轮重建一次画像。 */
     private const val PROFILE_REBUILD_EVERY = 10
@@ -47,22 +57,22 @@ internal object MemoryIngestor {
     /**
      * 记一次抽取。立即返回，真正的活在线程里干。
      *
+     * **只喂用户消息**。助手回复不进来——实测把整段对话喂给抽取模型，它会把
+     * 「助手说…」「用户的记忆库中共有四条记忆」这类流水当事实抽出来，
+     * 提示词里禁掉也拦不住：输入的一半就是违禁内容。用户的短句才是事实来源。
+     *
      * @param history run 结束时的完整历史（不含本次回复）
-     * @param reply 本次助手回复，拼进待抽文本——它往往才是信息量最大的一段
      */
     fun schedule(
         context: Context,
         conversationId: String,
         history: List<ConversationMessage>,
-        reply: String = "",
     ) {
         val appContext = context.applicationContext
         val pending = history.drop(extractedUpTo[conversationId] ?: 0)
-        if (pending.isEmpty() && reply.isBlank()) return
+        if (pending.isEmpty()) return
 
-        val transcript = buildTranscript(pending.takeLast(MAX_MESSAGES)).let { base ->
-            if (reply.isNotBlank()) base + "助手：" + reply.trim() + "\n" else base
-        }
+        val transcript = buildTranscript(pending.takeLast(MAX_MESSAGES))
         if (transcript.length < MIN_TRANSCRIPT_CHARS) return
 
         // 同一会话上一轮还没跑完就跳过，等下一次机会
@@ -105,13 +115,14 @@ internal object MemoryIngestor {
                     // 失败了退回水位，下一轮重试
                     extractedUpTo.remove(conversationId)
                 } else {
-                    val round = ingestRound.incrementAndGet()
+                    val round = bumpRound(appContext)
                     if (round % CONSOLIDATE_EVERY == 0) {
                         // 先巩固再重建画像：合并之后条目更干净，画像质量也更好
                         runCatching { MemoryConsolidator().runBlocking() }
                             .onFailure { Log.w(TAG, "巩固失败", it) }
                     }
-                    if (round % PROFILE_REBUILD_EVERY == 0) {
+                    // 首次抽取就先建一次画像：装包会重置进程，别让人等十轮才见到第一份
+                    if (round == 1 || round % PROFILE_REBUILD_EVERY == 0) {
                         rebuildProfile()
                     }
                 }
@@ -146,17 +157,18 @@ internal object MemoryIngestor {
         }.onFailure { Log.w(TAG, "重建画像失败", it) }
     }
 
-    /** 拼成「角色：内容」的流水账。空消息和工具类内容跳过。 */
+    /**
+     * 只拼用户消息，且**不带「用户：」前缀**。
+     *
+     * 前缀本身会成为模型的输出模板——输入写着「用户：xxx」，它就照抄成「用户说『xxx』」。
+     * 直接给连续发言，模型才倾向于归纳而不是转录。助手的话一条都不喂。
+     */
     private fun buildTranscript(messages: List<ConversationMessage>): String = buildString {
         for (message in messages) {
+            if (message.role != "user") continue
             val text = message.content.trim()
             if (text.isEmpty()) continue
-            val speaker = when (message.role) {
-                "user" -> "用户"
-                "assistant" -> "助手"
-                else -> continue
-            }
-            append(speaker).append('：').append(text).append('\n')
+            append(text).append('\n')
         }
     }
 }

@@ -117,7 +117,7 @@ internal class AgentMemoryStore(
     /** 画像是一张「标签 → 一句话」的表，按引擎给的顺序取出来。 */
     private fun readProfileMap(key: String): List<Pair<String, String>> {
         val outcome = MemlocalEngine.execute(
-            "get_profile",
+            "get_user_profile",
             JSONObject().put("user_id", MemlocalEngine.DEFAULT_SCOPE),
         )
         if (!outcome.success) return emptyList()

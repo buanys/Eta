@@ -552,3 +552,55 @@ pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_cons
         None => std::ptr::null_mut(),
     }
 }
+
+/// 诊断：输入一段文本 → 算向量 → 直接看检索命中了什么、分数多少。
+/// 宿主用它判断「去重 / 召回没生效」是索引没建，还是模型给的分数本来就低。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_agent_memory_MemlocalNative_debugSemantic(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    query: JString,
+) -> jstring {
+    clear_error();
+    if handle == 0 {
+        set_error("engine not open");
+        return std::ptr::null_mut();
+    }
+    let q = match jstring_to_rust(&mut env, &query) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(e);
+            return std::ptr::null_mut();
+        }
+    };
+    let vm = match env.get_java_vm() {
+        Ok(v) => v,
+        Err(e) => {
+            set_error(format!("取 JavaVM 失败: {e}"));
+            return std::ptr::null_mut();
+        }
+    };
+    let outcome = guarded(move || {
+        use memlocal_core::tools::EmbeddingProvider;
+        let engine = unsafe { &*(handle as *const MemlocalEngine) };
+        let provider = JniEmbedding { vm };
+        let embedding = provider
+            .embed_one(&q)
+            .map_err(|e| format!("embed 失败: {e}"))?;
+        let value = engine
+            .debug_semantic(&embedding, 5)
+            .map_err(|e| format!("检索失败: {e}"))?;
+        serde_json::to_string(&value).map_err(|e| format!("序列化失败: {e}"))
+    });
+    match outcome {
+        Some(s) => match env.new_string(s) {
+            Ok(js) => js.into_raw(),
+            Err(e) => {
+                set_error(format!("返回字符串失败: {e}"));
+                std::ptr::null_mut()
+            }
+        },
+        None => std::ptr::null_mut(),
+    }
+}

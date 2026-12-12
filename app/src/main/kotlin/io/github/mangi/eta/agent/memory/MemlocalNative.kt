@@ -39,6 +39,8 @@ internal object MemlocalNative {
      *
      * **会阻塞到模型返回**，只能在后台线程调用。
      */
+    external fun debugSemantic(handle: Long, query: String): String?
+
     external fun executeToolWithLlm(
         handle: Long,
         callJson: String,

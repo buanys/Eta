@@ -113,6 +113,13 @@ internal object MemlocalEngine {
      *
      * @param preserveSource 是否同时把原文段落存成 episodic，建议开——抽取会丢细节
      */
+    /** 诊断：跑一次向量检索，返回命中的条目和分数（JSON）。 */
+    fun debugSemantic(query: String): String {
+        val current = handle
+        if (current == 0L) return "engine not open"
+        return MemlocalNative.debugSemantic(current, query) ?: "null"
+    }
+
     fun addMemories(text: String, sessionId: String? = null, preserveSource: Boolean = true): Outcome =
         executeWithLlm(
             "add_memories",
