@@ -148,7 +148,7 @@ private fun StockBand(
                 .weight(2f)
                 .height(184.dp),
         ) {
-            CountBarChart(counts = counts, colors = colors)
+            StackedColumn(counts = counts, colors = colors)
         }
         Spacer(Modifier.width(16.dp))
         // 右 1/3：类型索引，只有文字
@@ -190,39 +190,71 @@ private fun StockBand(
     }
 }
 
-/** 八根柱子。Canvas 手绘，不引图表库。 */
+/**
+ * 一根竖着的大柱子，按占比分成几段。
+ *
+ * 不是八根并排的柱子——那样看不出"总共多少、各占多少"。一整根从下往上堆，
+ * 每段高度就是该类型在库里占的比例，柱子顶端一个数字给出总量。
+ */
 @Composable
-private fun CountBarChart(
+private fun StackedColumn(
     counts: List<Pair<String, Int>>,
     colors: List<Color>,
 ) {
-    val maxCount = remember(counts) { counts.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1 }
+    val total = remember(counts) { counts.sumOf { it.second }.coerceAtLeast(1) }
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val slot = size.width / counts.size
-        val barWidth = (slot * 0.44f).coerceAtMost(28.dp.toPx())
-        val gap = (size.height * 0.12f).coerceAtMost(18.dp.toPx())
-        val baseline = size.height - 1.dp.toPx()
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val barWidth = (size.width * 0.54f).coerceIn(56.dp.toPx(), 88.dp.toPx())
+            val left = (size.width - barWidth) / 2f
+            val corner = CornerRadius(barWidth / 6f, barWidth / 6f)
+            val seam = 1.5.dp.toPx()
 
-        // 基线
-        drawLine(
-            color = Color(0x22808080),
-            start = Offset(0f, baseline),
-            end = Offset(size.width, baseline),
-            strokeWidth = 1.dp.toPx(),
-        )
-
-        counts.forEachIndexed { index, (type, count) ->
-            val ratio = count.toFloat() / maxCount
-            val height = (size.height - gap) * ratio
-            val left = slot * index + (slot - barWidth) / 2f
-            drawRoundRect(
-                color = colors[typeGroup(type)],
-                topLeft = Offset(left, baseline - height),
-                size = Size(barWidth, height),
-                cornerRadius = CornerRadius(barWidth / 2.4f, barWidth / 2.4f),
-            )
+            var bottom = size.height
+            counts.forEachIndexed { index, (type, count) ->
+                val rawHeight = size.height * count / total
+                // 最底下一段兜住所有 seams，否则整根柱子会比容器矮
+                val height = if (index == counts.lastIndex) {
+                    bottom
+                } else {
+                    (rawHeight - seam).coerceAtLeast(2.dp.toPx())
+                }
+                val isTop = index == 0
+                val isBottom = index == counts.lastIndex
+                val radius = when {
+                    isTop && isBottom -> corner
+                    isTop -> CornerRadius(corner.x, corner.y)
+                    else -> CornerRadius.Zero
+                }
+                drawRoundRect(
+                    color = colors[typeGroup(type)],
+                    topLeft = Offset(left, bottom - height),
+                    size = Size(barWidth, height),
+                    cornerRadius = radius,
+                )
+                // 底部受伤的话补一个圆角
+                if (isBottom && !isTop) {
+                    drawRoundRect(
+                        color = colors[typeGroup(type)],
+                        topLeft = Offset(left, bottom - corner.y * 2),
+                        size = Size(barWidth, corner.y * 2),
+                        cornerRadius = CornerRadius.Zero,
+                    )
+                }
+                bottom -= height + seam
+            }
         }
+        // 柱子顶端的总数
+        Text(
+            text = "$total",
+            style = MiuixTheme.textStyles.title1,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Medium,
+            color = MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp),
+        )
     }
 }
 
