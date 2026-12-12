@@ -88,6 +88,8 @@ import io.github.mangi.eta.ui.layout.MaxChatContentWidth
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.layout.rememberFloatingBottomBarInsets
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownStateCache
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
+import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
@@ -410,6 +412,10 @@ private fun AgentChatScaffold(
         ),
         bottomBar = {
             AgentChatBottomBar(
+                // 本轮任务清单：从最后一条用户消息往后找，取最新的一次 update_task_list
+                activeTaskSnapshot = remember(visibleMessages) {
+                    extractCurrentTurnTaskListSnapshot(visibleMessages)
+                },
                 input = input,
                 imeAvoidanceEnabled = !isDrawerOpen,
                 isCompacting = isCompacting,
@@ -1103,6 +1109,7 @@ internal fun resolveFinalResultMessageIds(
 
 @Composable
 internal fun AgentChatBottomBar(
+    activeTaskSnapshot: TaskListSnapshot?,
     imeAvoidanceEnabled: Boolean,
     input: String,
     isCompacting: Boolean,
@@ -1173,6 +1180,15 @@ internal fun AgentChatBottomBar(
                     .windowInsetsPadding(bottomBarInsets)
                     .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
             ) {
+                // 任务清单贴在输入框上方：模型每更新一次清单，这里就变一次
+                activeTaskSnapshot?.let { snapshot ->
+                    LiveTaskProgressBar(
+                        snapshot = snapshot,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    )
+                }
                 AgentChatInputBar(
                     input = input,
                     isCompacting = isCompacting,
@@ -1455,3 +1471,20 @@ private data class SuggestionItem(
     val icon: VariableSymbol,
     val prompt: String,
 )
+
+/**
+ * 取本轮最新的任务清单快照。
+ *
+ * 从最后一条用户消息往后找——上一轮的任务清单不该出现在这一轮的输入框上方。
+ */
+private fun extractCurrentTurnTaskListSnapshot(
+    messages: List<AgentChatMessageUi>,
+): TaskListSnapshot? {
+    val lastUserIndex = messages.indexOfLast { it is UserMessageUi }
+    for (i in messages.lastIndex downTo (lastUserIndex + 1).coerceAtLeast(0)) {
+        val tool = messages[i] as? ToolActivityMessageUi ?: continue
+        if (tool.toolName != AgentTaskListToolCatalog.TOOL_NAME) continue
+        TaskListSnapshot.decode(tool.command)?.let { return it }
+    }
+    return null
+}
