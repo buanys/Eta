@@ -51,17 +51,6 @@ internal fun ProviderSection(
         }
     }
 }
-
-/** 厂商品牌原色图标；资源已经包含适合圆形裁剪的背景与安全区。 */
-@Composable
-internal fun ProviderBrandIcon(
-    sourceType: String,
-    modifier: Modifier = Modifier,
-) {
-    val logo = providerBrandLogoRes(sourceType) ?: return
-    ProviderBrandImage(logo = logo, modifier = modifier)
-}
-
 @Composable
 private fun ProviderBrandImage(
     @DrawableRes logo: Int,
