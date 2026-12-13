@@ -3,8 +3,11 @@ package io.github.mangi.eta.ui.components.chat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -15,22 +18,29 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,23 +63,38 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -78,6 +103,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
@@ -91,16 +118,22 @@ import io.github.mangi.eta.ui.model.QueuedMessageUi
 import io.github.mangi.eta.ui.components.SpeechDictationButton
 import io.github.mangi.eta.ui.components.SpeechInputFeedback
 import io.github.mangi.eta.ui.components.rememberSpeechInput
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPress
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -124,6 +157,7 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 
 private val SendButtonVisualSize = ChatInputActionIconSize
 private val SendIconSize = 16.dp
@@ -216,6 +250,14 @@ internal fun AgentChatInputBar(
     val canSend = textFieldState.text.isNotBlank() ||
         pendingImages.isNotEmpty() ||
         pendingFileReferences.isNotEmpty()
+
+    /** 思考强度面板是否浮在输入框上方。只浮一层，输入框本身不动。 */
+    var thinkingSliderOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(isStreaming, isEditingMessage, availableReasoningEfforts) {
+        if (isStreaming || isEditingMessage || availableReasoningEfforts.size < 2) {
+            thinkingSliderOpen = false
+        }
+    }
 
     LaunchedEffect(isEditingMessage, inputSyncVersion) {
         // 编辑态与排队消息撤回由外部业务状态驱动；普通输入只保留在本地，避免每个字符把聊天舞台
@@ -348,11 +390,32 @@ internal fun AgentChatInputBar(
         )
         val inputShape = remember { GlassShape(24.dp) }
         var inputContainerTopPx by remember { mutableFloatStateOf(0f) }
+        var inputContainerHeightPx by remember { mutableFloatStateOf(0f) }
+        var inputContainerWidthPx by remember { mutableFloatStateOf(0f) }
+        val density = LocalDensity.current
+        val windowWidthDp = with(density) {
+            LocalWindowInfo.current.containerSize.width.toDp()
+        }
+        // 面板本该和输入框同尺寸，但实测值在重启、切页、侧栏伸缩这些时刻可能是 0 或旧值——
+        // 那种值一旦用上去，弹窗会被压成一条缝，看着就像点了没反应。所以下面都带最小值兜底。
+        val thinkingPanelHeight = remember(inputContainerHeightPx) {
+            with(density) {
+                if (inputContainerHeightPx > 0f) inputContainerHeightPx.toDp() else 86.dp
+            }.coerceIn(84.dp, 140.dp)
+        }
+        val thinkingPanelWidth = remember(inputContainerWidthPx, windowWidthDp) {
+            with(density) {
+                if (inputContainerWidthPx > 0f) inputContainerWidthPx.toDp() else 340.dp
+            }.coerceIn(240.dp, (windowWidthDp - 20.dp).coerceAtLeast(240.dp))
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
-                    inputContainerTopPx = coordinates.boundsInWindow().top
+                    val bounds = coordinates.boundsInWindow()
+                    inputContainerTopPx = bounds.top
+                    inputContainerHeightPx = bounds.height
+                    inputContainerWidthPx = bounds.width
                 },
         ) {
             Column(
@@ -394,7 +457,19 @@ internal fun AgentChatInputBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 36.dp)
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                        // 滑块面板开着时点输入区就收起：只旁观不消费，光标和键盘照常
+                        .pointerInput(thinkingSliderOpen) {
+                            if (!thinkingSliderOpen) return@pointerInput
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.type == PointerEventType.Press) {
+                                        thinkingSliderOpen = false
+                                    }
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.TopStart,
                 ) {
                     // 占位文字与输入正文共用同一行高，首字输入时基线不跳动。
@@ -475,12 +550,16 @@ internal fun AgentChatInputBar(
                             Spacer(modifier = Modifier.width(2.dp))
 
                             if (availableReasoningEfforts.isNotEmpty()) {
-                                ThinkingEffortChip(
+                                ThinkingEffortSelector(
                                     effort = reasoningEffort,
                                     options = availableReasoningEfforts,
-                                    enabled = !isStreaming,
-                                    glassBackdrop = glassBackdrop,
+                                    enabled = !isStreaming && availableReasoningEfforts.size > 1,
+                                    open = thinkingSliderOpen,
+                                    width = thinkingPanelWidth,
+                                    height = thinkingPanelHeight,
                                     inputContainerTopPx = inputContainerTopPx,
+                                    glassBackdrop = glassBackdrop,
+                                    onOpenChange = { thinkingSliderOpen = it },
                                     onEffortChange = onReasoningEffortChange,
                                 )
                             }
@@ -633,42 +712,132 @@ internal fun AgentChatInputBar(
 }
 
 /**
- * 思考强度胶囊：仅含开关两态时单击直接切换，支持多档强度时展开菜单并在胶囊上直接标明英文档位。
+ * 工具栏上的思考强度入口 + 展开出来的滑块面板。
+ *
+ * 展开走 `GlassTransformPopup`：胶囊原地升上去、拉成一块面板，
+ * 和模型选择、用量统计同一套动效——不是面板凭空淡入。
+ * 面板尺寸取输入框的实测边界，所以跟输入框齐边同高。
+ */
+@Composable
+private fun ThinkingEffortSelector(
+    effort: ReasoningEffort,
+    options: List<ReasoningEffort>,
+    enabled: Boolean,
+    open: Boolean,
+    width: Dp,
+    height: Dp,
+    inputContainerTopPx: Float,
+    glassBackdrop: Backdrop?,
+    onOpenChange: (Boolean) -> Unit,
+    onEffortChange: (ReasoningEffort) -> Unit,
+) {
+    val anchor = rememberGlassPopupAnchor()
+    val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
+    val density = LocalDensity.current
+    var chipTopPx by remember { mutableFloatStateOf(0f) }
+    var chipBottomPx by remember { mutableFloatStateOf(0f) }
+    // 初值不能是 0：按 0 算出来的 gap 会把弹窗摆到错的位置，内容是能组合，
+    // 但整块跑到屏幕外，看着就是「点了没反应」。面板高度本来就是我们给的定值，直接用。
+    var measuredPopupHeightPx by remember(height) {
+        mutableFloatStateOf(with(density) { height.toPx() })
+    }
+    // 供 TopLayer 宿主读取的可观察值，见下方 TopLayer 内的说明
+    val openState = rememberUpdatedState(open)
+    val enabledState = rememberUpdatedState(enabled)
+    // 探针：弹窗显隐的每一次变化都落盘，配合 chip-click 就能看出「点了没反应」卡在哪
+    LaunchedEffect(open) {
+    }
+    // 弹窗自己按「无 ime 的窗口底边」决定向上还是向下展开，底部这一排会算错方向，
+    // 所以照输入栏其它弹窗的老办法：先把 gap 反推出来，让它停在输入框上方。
+    val popupLayout = rememberInputBarPopupLayout(
+        inputContainerTopPx = inputContainerTopPx,
+        anchorTopPx = chipTopPx,
+        anchorBottomPx = chipBottomPx,
+        measuredHeightPx = measuredPopupHeightPx,
+    )
+    Box {
+        ThinkingEffortChip(
+            effort = effort,
+            enabled = enabled,
+            active = open,
+            onClick = {
+                // 再点一次收起：只认「打开」的话，一旦开着就再也关不掉
+                onOpenChange(!open)
+            },
+            modifier = Modifier
+                .glassPopupAnchor(anchor = anchor, cornerRadius = 15.dp)
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    chipTopPx = bounds.top
+                    chipBottomPx = bounds.bottom
+                },
+        )
+        TopLayer {
+            // 关键：open/enabled 必须在宿主作用域里读。
+            // TopLayer 是把内容塞进条目的，宿主不会因为调用点的参数变化而失效，
+            // 直接在 lambda 里捕获普通值的话，内容会一直停在旧值——表现就是「点了没反应」，
+            // 直到别的原因（滚动、切页）碰巧让宿主重组一次才补上。
+            val isOpen = openState.value
+            val canOpen = enabledState.value
+            LaunchedEffect(isOpen) {
+            }
+            GlassTransformPopup(
+                show = isOpen && canOpen,
+                onDismissRequest = { onOpenChange(false) },
+                anchor = anchor,
+                backdrop = overlayBackdrop,
+                gap = popupLayout.gap,
+                // 只设上限、不锁宽：宽度由内容自己决定（内容已经是定宽）。
+                // 上限取「上方可用空间」和面板高度里大的那个，免得被压扁。
+                sizing = GlassPopupSizing(
+                    // 宽度必须锁成输入框那一条：弹窗默认有 maxWidth，不锁就只能拿到一个窄条。
+                    minWidth = width,
+                    maxWidth = width,
+                    maxHeight = maxOf(popupLayout.maxHeight, height),
+                ),
+                // 内边距必须清零：弹窗默认会缩进一圈，粒子层就贴不到边缘，上下看出一截空白
+                contentPadding = PaddingValues(0.dp),
+                onMeasured = { measuredPopupHeightPx = it.height },
+                anchorContent = {
+                    ThinkingEffortChip(
+                        effort = effort,
+                        enabled = enabled,
+                        active = true,
+                        onClick = {},
+                    )
+                },
+            ) {
+                ThinkingSliderContent(
+                    effort = effort,
+                    options = options,
+                    width = width,
+                    height = height,
+                    onEffortChange = onEffortChange,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 工具栏上的思考强度入口：只显示当前档位，点开把滑块面板浮到输入框上方。
+ *
+ * 选择不在胶囊里做——档位要独占一排、要粗轨道，胶囊装不下。
  */
 @Composable
 private fun ThinkingEffortChip(
     effort: ReasoningEffort,
-    options: List<ReasoningEffort>,
     enabled: Boolean,
-    glassBackdrop: Backdrop?,
-    inputContainerTopPx: Float,
-    onEffortChange: (ReasoningEffort) -> Unit,
+    active: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showPopup by remember { mutableStateOf(false) }
-    var chipTopPx by remember { mutableFloatStateOf(0f) }
-    var chipBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
-    val active = effort != ReasoningEffort.OFF
-    val interactive = enabled && options.size > 1
-    val binaryToggleTarget = remember(options, effort) {
-        if (options.size == 2 && ReasoningEffort.OFF in options) {
-            options.firstOrNull { it != effort }
-        } else {
-            null
-        }
-    }
-    val popupAnchor = rememberGlassPopupAnchor()
-    val haptic = LocalHapticFeedback.current
-    LaunchedEffect(interactive) {
-        if (!interactive) showPopup = false
-    }
-
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val ink = colors.onSurface.copy(alpha = 1f)
+    val on = effort != ReasoningEffort.OFF
     val contentColor by animateColorAsState(
-        targetValue = if (active) {
+        targetValue = if (on) {
             colors.primary
         } else {
             ink.copy(alpha = if (isDark) 0.58f else 0.54f)
@@ -678,7 +847,9 @@ private fun ThinkingEffortChip(
     )
     val bgColor by animateColorAsState(
         targetValue = if (active) {
-            colors.primary.copy(alpha = if (isDark) 0.18f else 0.10f)
+            colors.primary.copy(alpha = if (isDark) 0.24f else 0.14f)
+        } else if (on) {
+            colors.primary.copy(alpha = if (isDark) 0.16f else 0.09f)
         } else {
             ink.copy(alpha = if (isDark) 0.06f else 0.038f)
         },
@@ -686,7 +857,7 @@ private fun ThinkingEffortChip(
         label = "thinking_bg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (active) {
+        targetValue = if (on || active) {
             colors.primary.copy(alpha = if (isDark) 0.30f else 0.22f)
         } else {
             ink.copy(alpha = if (isDark) 0.10f else 0.065f)
@@ -694,125 +865,541 @@ private fun ThinkingEffortChip(
         animationSpec = tween(durationMillis = 160),
         label = "thinking_border",
     )
-
-    val chipLabel = when (effort) {
-        ReasoningEffort.OFF -> stringResource(R.string.reasoning_chip_off)
-        ReasoningEffort.DEFAULT -> stringResource(R.string.reasoning_chip_default)
-        else -> effort.displayName
-    }
+    val label = effortLabel(effort)
     val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effort.displayName)
-    val interactionSource = remember { MutableInteractionSource() }
-    val useTransformPopup = binaryToggleTarget == null
-    val popupLayout = rememberInputBarPopupLayout(
-        inputContainerTopPx = inputContainerTopPx,
-        anchorTopPx = chipTopPx,
-        anchorBottomPx = chipBottomPx,
-        measuredHeightPx = measuredPopupHeightPx,
-    )
-    val chipContent: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = ImageVector.vectorResource(R.drawable.ic_atom),
-                contentDescription = null,
-                modifier = Modifier.size(14.5.dp),
-                tint = contentColor,
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = chipLabel,
-                style = MiuixTheme.textStyles.footnote1.copy(
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = contentColor,
-                maxLines = 1,
-            )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(30.dp)
+            .alpha(if (enabled) 1f else 0.55f)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(0.5.dp, borderColor, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = accessibilityLabel }
+            .padding(horizontal = 10.dp),
+    ) {
+        Icon(
+            imageVector = ImageVector.vectorResource(R.drawable.ic_atom),
+            contentDescription = null,
+            modifier = Modifier.size(14.5.dp),
+            tint = contentColor,
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote1.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun effortLabel(effort: ReasoningEffort): String = when (effort) {
+    ReasoningEffort.OFF -> stringResource(R.string.reasoning_chip_off)
+    ReasoningEffort.DEFAULT -> stringResource(R.string.reasoning_chip_default)
+    else -> effort.displayName
+}
+
+/** 轨道画布高：轨道居中，上下都要留出空间——上面是粒子往上飘的行程，下面是推子探出的边。 */
+private val ThinkingTrackCanvasHeight = 52.dp
+private val ThinkingTrackHeight = 22.dp
+/** 面板外那套点阵的格距：轨道内是 4~6dp，外面用 8dp，粗一档才看得出是两层。 */
+private val ThinkingOuterStep = 8.dp
+
+/** 方形推子边长；行程 = 轨道宽 - 它，所以推子越大，两端的档位越往里收。 */
+private val ThinkingThumbSize = 24.dp
+
+
+/**
+ * 思考强度面板的内容：一条粗轨道、一根推子、每个档位名压在节点下面。
+ *
+ * 面板的毛玻璃由 `GlassTransformPopup` 提供——它能让胶囊原地展开成这块面板，
+ * 所以这里只画内容，不再自带背景，否则会套两层。
+ * 档位多于四个时只标首、尾、当前，其余留空——字挤在一起谁也不好看。
+ */
+@Composable
+private fun ThinkingSliderContent(
+    effort: ReasoningEffort,
+    options: List<ReasoningEffort>,
+    width: Dp,
+    height: Dp,
+    onEffortChange: (ReasoningEffort) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val ink = colors.onSurface.copy(alpha = 1f)
+    val isDark = colors.surface.luminance() < 0.5f
+    val density = LocalDensity.current
+    val count = options.size.coerceAtLeast(1)
+    val lastIndex = (count - 1).coerceAtLeast(1)
+    val index = remember(options, effort) {
+        options.indexOf(effort).takeIf { it >= 0 } ?: 0
+    }
+    val targetFraction = if (count > 1) index.toFloat() / lastIndex else 0f
+
+    // 推子位置只有一个来源：拖动值 → 松手落点 → 已确定档位，按优先级取第一个可用的。
+    // 之前是三条状态互相写，松手瞬间会先被旧的 targetFraction 拉回去，再跳回来，就是那个「弹」。
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    // 松手落点：等父状态更新到同一档位后再释放，中间不闪回旧位置
+    var pendingFraction by remember { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(targetFraction, pendingFraction) {
+        val pending = pendingFraction
+        if (pending != null && abs(pending - targetFraction) < 0.001f) {
+            pendingFraction = null
         }
     }
 
-    Box(modifier = modifier) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .then(
-                    if (useTransformPopup) {
-                        Modifier
-                            .glassPopupAnchor(
-                                anchor = popupAnchor,
-                                cornerRadius = 15.dp,
-                            )
-                            .onGloballyPositioned {
-                                val bounds = it.boundsInWindow()
-                                chipTopPx = bounds.top
-                                chipBottomPx = bounds.bottom
-                            }
-                    } else {
-                        Modifier
-                    },
-                )
-                .heightIn(min = 30.dp)
-                .clip(CircleShape)
-                .background(bgColor, CircleShape)
-                .border(0.5.dp, borderColor, CircleShape)
-                .glassPress(interactionSource, enabled = interactive)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    enabled = interactive,
-                    role = Role.Button,
-                    onClick = {
-                        if (binaryToggleTarget != null) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onEffortChange(binaryToggleTarget)
-                        } else {
-                            showPopup = true
-                        }
-                    },
-                )
-                .semantics {
-                    contentDescription = accessibilityLabel
-                }
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        ) {
-            chipContent()
+    val displayFraction = dragFraction ?: pendingFraction ?: targetFraction
+    val displayIndex = remember(displayFraction, lastIndex) {
+        (displayFraction * lastIndex).roundToInt().coerceIn(0, lastIndex)
+    }
+
+    val haptic = LocalHapticFeedback.current
+    val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effort.displayName)
+    val latestOptions = rememberUpdatedState(options)
+    val latestIndex = rememberUpdatedState(index)
+    val latestChange = rememberUpdatedState(onEffortChange)
+    val gesture = remember { SliderGesture() }
+
+    fun fractionAt(x: Float, trackWidth: Float): Float {
+        // 推子中心在 [thumb/2, width - thumb/2] 之间跑，按这条行程归一化，
+        // 否则两端的档位永远够不到底（参考实现在这里都留了 thumb 半径的偏移）
+        val thumbPx = with(density) { ThinkingThumbSize.toPx() }
+        val travel = trackWidth - thumbPx
+        if (travel <= 0f) return 0f
+        return ((x - thumbPx / 2f) / travel).coerceIn(0f, 1f)
+    }
+
+    fun magnetize(f: Float): Float {
+        if (count < 2) return 0f
+        val nearest = (f * lastIndex).roundToInt()
+        val snap = nearest.toFloat() / lastIndex
+        // 只在离刻度一格 12% 以内才吸：远了仍然连续跟手，手感才不「一格一格跳」
+        return if (abs(f - snap) * lastIndex <= 0.12f) snap else f
+    }
+
+    /** 落点必须取整到刻度——留原始值的话，它永远等不到和档位相等，推子就卡在半路。 */
+    fun tickFraction(f: Float): Float {
+        if (count < 2) return 0f
+        val nearest = (f * lastIndex).roundToInt().coerceIn(0, lastIndex)
+        return nearest.toFloat() / lastIndex
+    }
+
+    fun commit(f: Float) {
+        if (count < 2) return
+        val target = (f * lastIndex).roundToInt().coerceIn(0, lastIndex)
+        if (target == latestIndex.value) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        latestChange.value(latestOptions.value[target])
+    }
+    // 亮度不按「是不是最高档」开关，而是随档位连续递增：
+    // 0 档完全安静，越往上点阵越密、光晕越大、蓝紫越浓，像积液一样堆起来
+    val heat = if (count > 1) displayIndex.toFloat() / lastIndex else 0f
+    val hot = displayIndex > 0
+    var sparkPhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(hot) {
+        if (!hot) return@LaunchedEffect
+        val periodNanos = 4_000_000_000L
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            sparkPhase = ((now - start) % periodNanos) / periodNanos.toFloat()
         }
-        if (binaryToggleTarget == null) {
-            val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
-            TopLayer {
-                GlassTransformPopup(
-                    show = showPopup && interactive,
-                    onDismissRequest = { showPopup = false },
-                    anchor = popupAnchor,
-                    backdrop = overlayBackdrop,
-                    gap = popupLayout.gap,
-                    sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                    onMeasured = { measuredPopupHeightPx = it.height },
-                    anchorContent = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .heightIn(min = 30.dp)
-                                .clip(CircleShape)
-                                .background(bgColor, CircleShape)
-                                .border(0.5.dp, borderColor, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            chipContent()
+    }
+
+    // 每次落到新档位，从那个节点炸开一圈涟漪铺满整个面板；
+    // 点节点也一样——落点就是被点的那个节点，所以只有它会律动
+    val ripple = remember { Animatable(1f) }
+    var rippleStarted by remember { mutableStateOf(false) }
+    LaunchedEffect(displayIndex) {
+        if (!rippleStarted) {
+            rippleStarted = true
+            return@LaunchedEffect
+        }
+        ripple.snapTo(0f)
+        ripple.animateTo(1f, tween(durationMillis = 640, easing = LinearEasing))
+    }
+
+    Box(
+        // 弹窗在测量内容时给的是无界宽度，这里必须写死宽度，否则 fillMaxWidth 会撑成 Int.MAX
+        modifier = modifier
+            .width(width)
+            .height(height),
+    ) {
+        // 底色光雾 + 面板点阵 + 落档爆发，画在同一层
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val padPx = 24.dp.toPx()
+            val thumbPx = ThinkingThumbSize.toPx()
+            val travel = (size.width - padPx * 2f - thumbPx).coerceAtLeast(1f)
+            val sourceX = padPx + thumbPx / 2f + travel * displayFraction
+            val contentHeight = ThinkingTrackCanvasHeight.toPx() + 4.dp.toPx() + 14.dp.toPx()
+            val trackCenterY = (size.height - contentHeight) / 2f +
+                ThinkingTrackCanvasHeight.toPx() / 2f
+            val trackHeightPx = ThinkingTrackHeight.toPx()
+            val trackTopY = trackCenterY - trackHeightPx / 2f
+            val trackBottomY = trackCenterY + trackHeightPx / 2f
+            val trackLeft = padPx
+            val trackRight = size.width - padPx
+            if (heat > 0f) {
+                // 只有一层极淡的底色光雾，推子周围那圈光晕已经去掉了
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF9B6BFF).copy(alpha = 0.15f * heat),
+                            Color.Transparent,
+                        ),
+                        center = Offset(sourceX, trackCenterY),
+                        radius = size.width * (0.85f + 0.45f * heat),
+                    ),
+                )
+            }
+            // 落档：整片格子阵以落点为源，按波浪形扩散一次，越远越淡，颜色跟着档位走
+            val progress = ripple.value
+            if (progress < 1f) {
+                val tint = thinkColor(if (heat > 0f) heat else 0.45f)
+                val outerStep = ThinkingOuterStep.toPx()
+                val dotRadius = 0.6.dp.toPx() + 0.35.dp.toPx() * heat
+                val expand = 1f - (1f - progress) * (1f - progress) // 起步快、收尾慢
+                val maxReach = size.width * 0.78f + size.height * 0.75f
+                val front = maxReach * expand
+                val band = 34.dp.toPx()
+                val life = (1f - progress).coerceIn(0f, 1f)
+                val minCol = floor((0f - trackLeft) / outerStep).toInt()
+                val maxCol = ceil((size.width - trackLeft) / outerStep).toInt()
+                val minRow = floor((0f - trackCenterY) / outerStep).toInt()
+                val maxRow = ceil((size.height - trackCenterY) / outerStep).toInt()
+                for (col in minCol..maxCol) {
+                    val x = trackLeft + col * outerStep
+                    if (x < 0f || x > size.width) continue
+                    for (row in minRow..maxRow) {
+                        val y = trackCenterY + row * outerStep
+                        if (y < 0f || y > size.height) continue
+                        // 轨道那一条留给轨道自己
+                        if (x >= trackLeft && x <= trackRight && y >= trackTopY && y <= trackBottomY) {
+                            continue
                         }
-                    },
-                ) {
-                    options.forEach { option ->
-                        GlassPopupItem(
-                            text = option.displayName,
-                            selected = option == effort,
-                            onClick = {
-                                showPopup = false
-                                onEffortChange(option)
-                            },
+                        val dx = x - sourceX
+                        // 面板是扁的：纵向压缩一点，波面才不会是个正圆
+                        val dy = (y - trackCenterY) * 1.7f
+                        val distance = sqrt(dx * dx + dy * dy)
+                        // 只有波前附近那一圈亮，落在后面就熄了
+                        val delta = abs(distance - front)
+                        if (delta > band) continue
+                        val edge = 1f - delta / band
+                        drawCircle(
+                            color = tint.copy(alpha = edge * edge * 0.85f * life),
+                            radius = dotRadius,
+                            center = Offset(x, y),
                         )
                     }
                 }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(ThinkingTrackCanvasHeight)
+                .pointerInput(count) {
+                    if (count < 2) return@pointerInput
+                    val trackWidth = size.width.toFloat()
+                    detectTapGestures { offset ->
+                        val f = fractionAt(offset.x, trackWidth)
+                        dragFraction = null
+                        pendingFraction = tickFraction(f)
+                        commit(f)
+                    }
+                }
+                .pointerInput(count) {
+                    if (count < 2) return@pointerInput
+                    val trackWidth = size.width.toFloat()
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            // 按下不画：先记住起点，等越过阈值再算拖拽（按下就跳是硬闪的来源）
+                            gesture.pressFraction = fractionAt(offset.x, trackWidth)
+                            gesture.engaged = false
+                        },
+                        onDragEnd = {
+                            val f = dragFraction ?: gesture.pressFraction
+                            dragFraction = null
+                            // 落点取整到刻度，等父状态更新到这一档再释放
+                            pendingFraction = tickFraction(f)
+                            commit(f)
+                            gesture.engaged = false
+                        },
+                        onDragCancel = {
+                            dragFraction = null
+                            gesture.engaged = false
+                        },
+                    ) { change, _ ->
+                        val raw = fractionAt(change.position.x, trackWidth)
+                        if (!gesture.engaged) {
+                            // 0.02 的行程才算拖拽，手指的细微抖动不会把推子拽走
+                            if (abs(raw - gesture.pressFraction) < 0.02f) return@detectHorizontalDragGestures
+                            gesture.engaged = true
+                        }
+                        val shown = magnetize(raw)
+                        val nearest = (raw * lastIndex).roundToInt().coerceIn(0, lastIndex)
+                        if (nearest != displayIndex) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        dragFraction = shown
+                        change.consume()
+                    }
+                }
+                .semantics { contentDescription = accessibilityLabel },
+        ) {
+            val centerY = size.height / 2f
+            val trackHeightPx = ThinkingTrackHeight.toPx()
+            val thumbPx = ThinkingThumbSize.toPx()
+            val travel = (size.width - thumbPx).coerceAtLeast(1f)
+            val half = thumbPx / 2f
+            fun xAt(f: Float): Float = half + travel * f
+            val thumbX = xAt(displayFraction)
+
+            // 轨道是一条完整药丸：填充、点阵都裁进这个形状，右端才能和方块推子齐边
+            val pillPath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = 0f,
+                        top = centerY - trackHeightPx / 2f,
+                        right = size.width,
+                        bottom = centerY + trackHeightPx / 2f,
+                        radiusX = trackHeightPx / 2f,
+                        radiusY = trackHeightPx / 2f,
+                    ),
+                )
+            }
+            drawPath(
+                path = pillPath,
+                color = ink.copy(alpha = if (isDark) 0.12f else 0.09f),
+            )
+            clipPath(pillPath) {
+                // 已选那一段：越往上越偏紫。右端是直边，压在推子中心下面
+                if (thumbX > 0f) {
+                    drawRect(
+                        brush = thinkFillBrush(heat, colors.primary),
+                        topLeft = Offset(0f, centerY - trackHeightPx / 2f),
+                        size = Size(thumbX, trackHeightPx),
+                    )
+                    // 高光随档位变亮，轨道看起来是「被充能」而不是「被选中」
+                    if (heat > 0f) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.20f * heat),
+                                    Color.Transparent,
+                                ),
+                                startY = centerY - trackHeightPx / 2f,
+                                endY = centerY,
+                            ),
+                            topLeft = Offset(0f, centerY - trackHeightPx / 2f),
+                            size = Size(thumbX, trackHeightPx),
+                        )
+                    }
+                }
+                // 点阵：从起点一直到推子，整体向左流动，越往左越淡越稀
+                if (heat > 0f) {
+                    val step = (6.dp.toPx() + (4.dp.toPx() - 6.dp.toPx()) * heat)
+                    val dotRadius = (0.7.dp.toPx() + 0.45.dp.toPx() * heat)
+                    // 衰减范围跟着已选段走，否则光带只够到推子前面一小截
+                    val falloff = (thumbX * 0.85f).coerceAtLeast(step)
+                    val gain = heat * heat
+                    // 档位越高流得越快
+                    val flow = sparkPhase * (1.4f + 2.8f * heat)
+                    val trackTop = centerY - trackHeightPx / 2f
+                    // 行数取整后余数要上下均分，否则整片会朝一边偏
+                    val rows = floor(trackHeightPx / step).toInt().coerceAtLeast(1)
+                    val rowPad = (trackHeightPx - rows * step) / 2f + step / 2f
+                    var row = 0
+                    var y = trackTop + rowPad
+                    while (row < rows) {
+                        val rowShift = ((row % 4) * 0.25f)
+                        // 向左：位移取负再归正
+                        val shift = (1f - ((flow + rowShift) % 1f)) % 1f * step
+                        var col = -1
+                        var x = col * step + step / 2f + shift
+                        while (x < thumbX) {
+                            if (x >= 0f) {
+                                val strength = (1f - (thumbX - x) / falloff).coerceIn(0f, 1f)
+                                val phase = ((col * 73 + row * 41) % 17) / 17f
+                                // 越远越稀：格子按 strength 的概率跳过，密度和亮度一起衰减
+                                if (strength > 0.02f && phase <= strength * 1.15f) {
+                                    val breathe = 0.72f + 0.28f * sin(sparkPhase * 6.2831855f + phase * 6.2831855f)
+                                    drawCircle(
+                                        color = Color.White.copy(
+                                            alpha = strength * strength * gain * breathe,
+                                        ),
+                                        radius = dotRadius,
+                                        center = Offset(x, y),
+                                    )
+                                }
+                            }
+                            col++
+                            x = col * step + step / 2f + shift
+                        }
+                        y += step
+                        row++
+                    }
+                }
+            }
+            // 节点：轨道上留一枚小孔，标出还有几档
+            if (count > 1) {
+                for (i in 0 until count) {
+                    if (i == displayIndex) continue
+                    drawCircle(
+                        color = if (isDark) Color(0xFF111111) else Color.White,
+                        radius = 2.2.dp.toPx(),
+                        center = Offset(xAt(i.toFloat() / lastIndex), centerY),
+                        alpha = 0.5f,
+                    )
+                }
+            }
+            // 推子：方形，边上压一圈淡光让它从轨道上浮起来
+            drawRoundRect(
+                color = colors.primary.copy(alpha = 0.30f),
+                topLeft = Offset(thumbX - half - 2.dp.toPx(), centerY - half - 2.dp.toPx()),
+                size = Size(thumbPx + 4.dp.toPx(), thumbPx + 4.dp.toPx()),
+                cornerRadius = CornerRadius(8.dp.toPx()),
+            )
+            drawRoundRect(
+                brush = if (heat > 0f) {
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.White,
+                            androidx.compose.ui.graphics.lerp(
+                                Color.White,
+                                thinkColor(heat).copy(alpha = 1f),
+                                0.55f + 0.35f * heat,
+                            ),
+                        ),
+                    )
+                } else {
+                    SolidColor(if (isDark) Color.White else colors.primary)
+                },
+                topLeft = Offset(thumbX - half, centerY - half),
+                size = Size(thumbPx, thumbPx),
+                cornerRadius = CornerRadius(6.dp.toPx()),
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        val levelLabels = ArrayList<String>(count)
+        for (i in options.indices) {
+            // 档位超过六个就只留首、尾、当前，剩下的留空让位
+            val keep = count <= 6 || i == 0 || i == count - 1 || i == displayIndex
+            levelLabels += if (keep) effortLabel(options[i]) else ""
+        }
+        ThinkingLevelLabels(
+            labels = levelLabels,
+            currentIndex = displayIndex,
+            // 档位名要和节点对齐：节点的行程是「轨道宽 - 推子宽」，所以标签也缩进半个推子
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ThinkingThumbSize / 2),
+        )
+        }
+    }
+}
+
+/** 档位色阶：暗蓝 → 亮蓝 → 蓝紫 → 紫。低档就该是一条干净的蓝线，高档才烧成紫色。 */
+private val ThinkRamp = listOf(
+    0f to Color(0xFF2E5C9E),
+    0.40f to Color(0xFF3F8CFF),
+    0.72f to Color(0xFF7A6BFF),
+    1f to Color(0xFFA66BFF),
+)
+
+private fun thinkColor(heat: Float): Color {
+    val h = heat.coerceIn(0f, 1f)
+    for (i in 0 until ThinkRamp.lastIndex) {
+        val (a, from) = ThinkRamp[i]
+        val (b, to) = ThinkRamp[i + 1]
+        if (h <= b) {
+            val t = if (b - a <= 0f) 0f else (h - a) / (b - a)
+            return androidx.compose.ui.graphics.lerp(from, to, t)
+        }
+    }
+    return ThinkRamp.last().second
+}
+
+/** 已选轨道的填充：整条按档位色阶走，末端再往后推一点，形成一段可读的渐变。 */
+private fun thinkFillBrush(heat: Float, base: Color): Brush =
+    if (heat <= 0f) {
+        SolidColor(base.copy(alpha = 0.9f))
+    } else {
+        Brush.horizontalGradient(
+            colors = listOf(
+                thinkColor(heat * 0.62f),
+                thinkColor(heat),
+            ),
+        )
+    }
+
+/** 一次拖拽的临时状态；放 class 里是为了让手势闭包能就地改，不触发重组。 */
+private class SliderGesture {
+    var pressFraction: Float = 0f
+    var engaged: Boolean = false
+}
+
+/**
+ * 节点下方的档位名：每一格以节点为中心居中，两端各自夹在边界内。
+ *
+ * 用 [Layout] 自己摆，是因为 Row 的等分排布会让首尾两个标签离开节点半个字宽。
+ */
+@Composable
+private fun ThinkingLevelLabels(
+    labels: List<String>,
+    currentIndex: Int,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val ink = colors.onSurface.copy(alpha = 1f)
+    val isDark = colors.surface.luminance() < 0.5f
+    Layout(
+        modifier = modifier,
+        content = {
+            labels.forEachIndexed { i, text ->
+                Text(
+                    text = text,
+                    style = MiuixTheme.textStyles.footnote1.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = if (i == currentIndex) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = if (i == currentIndex) {
+                        colors.primary
+                    } else {
+                        ink.copy(alpha = if (isDark) 0.42f else 0.38f)
+                    },
+                    maxLines = 1,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(Constraints()) }
+        val width = constraints.maxWidth
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        layout(width, height) {
+            val last = (placeables.size - 1).coerceAtLeast(1)
+            placeables.forEachIndexed { i, placeable ->
+                val f = if (placeables.size <= 1) 0f else i.toFloat() / last
+                val x = (width * f - placeable.width / 2f)
+                    .roundToInt()
+                    .coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+                placeable.place(x, 0)
             }
         }
     }
