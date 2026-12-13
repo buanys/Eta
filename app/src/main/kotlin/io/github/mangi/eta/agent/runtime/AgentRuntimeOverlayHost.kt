@@ -64,7 +64,7 @@ internal class AgentRuntimeOverlayHost(
     private var windowManager: WindowManager? = null
     private var glowView: ComposeView? = null
     internal var capsuleView: ComposeView? = null
-    private var resultCardView: ComposeView? = null
+    internal var resultCardView: ComposeView? = null
     private var glowParams: WindowManager.LayoutParams? = null
     private var capsuleParams: WindowManager.LayoutParams? = null
     private var resultCardParams: WindowManager.LayoutParams? = null
