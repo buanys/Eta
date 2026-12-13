@@ -75,11 +75,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1061,6 +1064,23 @@ private fun ThinkingSliderContent(
                     ),
                 )
             }
+            // 最高档：面板外框一圈缓慢流动的紫光，跟轨道里的扫光同步
+            if (heat >= 0.999f) {
+                val edgePhase = sparkPhase
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        0f to Color(0xFFA66BFF).copy(alpha = 0.10f),
+                        0.5f to Color(0xFFDFC8FF).copy(alpha = 0.75f),
+                        1f to Color(0xFFA66BFF).copy(alpha = 0.10f),
+                        startX = -size.width + size.width * 2f * edgePhase,
+                        endX = size.width * 2f * edgePhase,
+                    ),
+                    topLeft = Offset(1.2f, 1.2f),
+                    size = Size(size.width - 2.4f, size.height - 2.4f),
+                    cornerRadius = CornerRadius(23.dp.toPx()),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
             // 落档：整片格子阵以落点为源荡出几圈波，一圈比一圈弱，慢慢趋于平静
             val progress = ripple.value
             if (progress < 1f) {
@@ -1224,8 +1244,6 @@ private fun ThinkingSliderContent(
                 if (heat > 0f) {
                     val step = (6.dp.toPx() + (4.dp.toPx() - 6.dp.toPx()) * heat)
                     val dotRadius = (0.7.dp.toPx() + 0.45.dp.toPx() * heat)
-                    // 衰减范围跟着已选段走，否则光带只够到推子前面一小截
-                    val falloff = (thumbX * 0.85f).coerceAtLeast(step)
                     val gain = heat * heat
                     // 档位越高流得越快
                     val flow = sparkPhase * (1.4f + 2.8f * heat)
@@ -1242,26 +1260,53 @@ private fun ThinkingSliderContent(
                         var col = -1
                         var x = col * step + step / 2f + shift
                         while (x < thumbX) {
-                            if (x >= 0f) {
-                                val strength = (1f - (thumbX - x) / falloff).coerceIn(0f, 1f)
-                                val phase = ((col * 73 + row * 41) % 17) / 17f
-                                // 越远越稀：格子按 strength 的概率跳过，密度和亮度一起衰减
-                                if (strength > 0.02f && phase <= strength * 1.15f) {
-                                    val breathe = 0.72f + 0.28f * sin(sparkPhase * 6.2831855f + phase * 6.2831855f)
-                                    drawCircle(
-                                        color = Color.White.copy(
-                                            alpha = strength * strength * gain * breathe,
-                                        ),
-                                        radius = dotRadius,
-                                        center = Offset(x, y),
-                                    )
-                                }
+                            // 强度不再掉到 0：最左端保留 15% 的底子，整条轨道都有颗粒，
+                            // 否则会从中间硬生生断出一条分界
+                            val span = thumbX.coerceAtLeast(step)
+                            val near = (1f - (thumbX - x) / span).coerceIn(0f, 1f)
+                            val strength = 0.15f + 0.85f * near
+                            val phase = ((col * 73 + row * 41) % 17) / 17f
+                            // 越远越稀：格子按 strength 的概率跳过，密度和亮度一起衰减
+                            if (x >= 0f && phase <= strength * 1.15f) {
+                                val breathe = 0.72f + 0.28f * sin(sparkPhase * 6.2831855f + phase * 6.2831855f)
+                                drawCircle(
+                                    color = Color.White.copy(
+                                        alpha = strength * (0.35f + 0.65f * strength) * gain * breathe,
+                                    ),
+                                    radius = dotRadius,
+                                    center = Offset(x, y),
+                                )
                             }
                             col++
                             x = col * step + step / 2f + shift
                         }
                         y += step
                         row++
+                    }
+                }
+                // 最高档常驻扫光：一道斜的亮带沿轨道从左往右扫，和点阵的向左流动对着走。
+                // 只画一层、亮度压低：两层叠加会加到纯白，变成一块白斑
+                if (heat >= 0.999f) {
+                    val sweepPhase = (sparkPhase * 2f) % 1f
+                    val bandWidth = 130.dp.toPx()
+                    val sweepX = -bandWidth + (size.width + bandWidth * 2f) * sweepPhase
+                    rotate(degrees = -12f, pivot = Offset(sweepX, centerY)) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.20f),
+                                    Color.White.copy(alpha = 0.10f),
+                                    Color.Transparent,
+                                ),
+                                startX = sweepX - bandWidth / 2f,
+                                endX = sweepX + bandWidth / 2f,
+                            ),
+                            topLeft = Offset(sweepX - bandWidth / 2f, centerY - trackHeightPx),
+                            size = Size(bandWidth, trackHeightPx * 2f),
+                            blendMode = BlendMode.Plus,
+                        )
                     }
                 }
             }
@@ -1323,11 +1368,11 @@ private fun ThinkingSliderContent(
     }
 }
 
-/** 档位色阶：暗蓝 → 亮蓝 → 蓝紫 → 紫。低档就该是一条干净的蓝线，高档才烧成紫色。 */
+/** 档位色阶：深蓝 → 亮蓝 → 蓝紫 → 紫，四个停点等距铺开，中间档位才有连续的过渡。 */
 private val ThinkRamp = listOf(
-    0f to Color(0xFF2E5C9E),
-    0.40f to Color(0xFF3F8CFF),
-    0.72f to Color(0xFF7A6BFF),
+    0f to Color(0xFF2B5FB0),
+    0.34f to Color(0xFF3F8CFF),
+    0.67f to Color(0xFF6E79FF),
     1f to Color(0xFFA66BFF),
 )
 
