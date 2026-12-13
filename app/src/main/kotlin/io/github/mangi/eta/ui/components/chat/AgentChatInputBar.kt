@@ -1025,7 +1025,7 @@ private fun ThinkingSliderContent(
             return@LaunchedEffect
         }
         ripple.snapTo(0f)
-        ripple.animateTo(1f, tween(durationMillis = 640, easing = LinearEasing))
+        ripple.animateTo(1f, tween(durationMillis = 1150, easing = LinearEasing))
     }
 
     Box(
@@ -1061,17 +1061,13 @@ private fun ThinkingSliderContent(
                     ),
                 )
             }
-            // 落档：整片格子阵以落点为源，按波浪形扩散一次，越远越淡，颜色跟着档位走
+            // 落档：整片格子阵以落点为源荡出几圈波，一圈比一圈弱，慢慢趋于平静
             val progress = ripple.value
             if (progress < 1f) {
                 val tint = thinkColor(if (heat > 0f) heat else 0.45f)
                 val outerStep = ThinkingOuterStep.toPx()
                 val dotRadius = 0.6.dp.toPx() + 0.35.dp.toPx() * heat
-                val expand = 1f - (1f - progress) * (1f - progress) // 起步快、收尾慢
                 val maxReach = size.width * 0.78f + size.height * 0.75f
-                val front = maxReach * expand
-                val band = 34.dp.toPx()
-                val life = (1f - progress).coerceIn(0f, 1f)
                 val minCol = floor((0f - trackLeft) / outerStep).toInt()
                 val maxCol = ceil((size.width - trackLeft) / outerStep).toInt()
                 val minRow = floor((0f - trackCenterY) / outerStep).toInt()
@@ -1090,12 +1086,25 @@ private fun ThinkingSliderContent(
                         // 面板是扁的：纵向压缩一点，波面才不会是个正圆
                         val dy = (y - trackCenterY) * 1.7f
                         val distance = sqrt(dx * dx + dy * dy)
-                        // 只有波前附近那一圈亮，落在后面就熄了
-                        val delta = abs(distance - front)
-                        if (delta > band) continue
-                        val edge = 1f - delta / band
+                        var alpha = 0f
+                        // 三圈波错开出发，一圈比一圈弱、比一圈薄——像水荡开后慢慢平掉
+                        for (k in 0 until 3) {
+                            val offset = k * 0.20f
+                            val local = ((progress - offset) / (1f - offset)).coerceIn(0f, 1f)
+                            if (local <= 0f || local >= 1f) continue
+                            val expand = 1f - (1f - local) * (1f - local)
+                            val front = maxReach * expand
+                            val band = (30.dp.toPx() - k * 6.dp.toPx()).coerceAtLeast(10.dp.toPx())
+                            val delta = abs(distance - front)
+                            if (delta > band) continue
+                            val edge = 1f - delta / band
+                            val amp = (1f - local) * (1f - local) * (1f - k * 0.32f)
+                            val candidate = edge * edge * amp
+                            if (candidate > alpha) alpha = candidate
+                        }
+                        if (alpha <= 0.01f) continue
                         drawCircle(
-                            color = tint.copy(alpha = edge * edge * 0.85f * life),
+                            color = tint.copy(alpha = alpha * 0.85f),
                             radius = dotRadius,
                             center = Offset(x, y),
                         )
