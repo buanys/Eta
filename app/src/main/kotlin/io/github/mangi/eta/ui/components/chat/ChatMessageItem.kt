@@ -392,6 +392,8 @@ internal fun ChatMessageItem(
                 retainedStreamingState = null,
                 showCopyAction = showCopyAction,
                 showMessageActions = showMessageActions,
+                regenerateTooltip = stringResource(R.string.action_retry),
+                regenerateContentDescription = stringResource(R.string.action_retry),
                 messageActionsEnabled = messageActionsEnabled,
                 onDelete = { onDeleteMessage(message.id) },
                 onRegenerate = { onRegenerateMessage(message.id) },
@@ -835,6 +837,8 @@ private fun AgentMessageBlock(
     showMessageActions: Boolean,
     showBranchAction: Boolean = false,
     onBranch: () -> Unit = {},
+    regenerateTooltip: String = stringResource(R.string.ui_regenerate_2e1905),
+    regenerateContentDescription: String = stringResource(R.string.ui_regenerate_reply_84a7d9),
     messageActionsEnabled: Boolean,
     onDelete: () -> Unit,
     onRegenerate: () -> Unit,
@@ -989,10 +993,10 @@ private fun AgentMessageBlock(
                             )
                         }
                     }
-                    TooltipBox(text = stringResource(R.string.ui_regenerate_2e1905), enabled = messageActionsEnabled) {
+                    TooltipBox(text = regenerateTooltip, enabled = messageActionsEnabled) {
                         AnswerActionButton(
                             icon = ChatActionIcons.Refresh,
-                            contentDescription = stringResource(R.string.ui_regenerate_reply_84a7d9),
+                            contentDescription = regenerateContentDescription,
                             onClick = onRegenerate,
                             enabled = messageActionsEnabled,
                         )
