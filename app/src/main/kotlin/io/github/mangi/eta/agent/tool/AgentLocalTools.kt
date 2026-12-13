@@ -327,7 +327,7 @@ internal class AgentLocalTools(
                         }
                     },
                 )
-                in AgentFileToolCatalog.names -> textResult(terminalTool { terminalController.fileTool(effectiveName, args) })
+                in AgentFileToolCatalog.names -> terminalToolResult { terminalController.fileToolResult(effectiveName, args) }
                 in AgentMemoryToolCatalog.names -> textResult(memoryTool(effectiveName, args))
                 AgentTaskListToolCatalog.TOOL_NAME -> TaskListToolExecutor.execute(args)
                 "skills_list" -> textResult(skillTools.list(args))
@@ -396,6 +396,13 @@ internal class AgentLocalTools(
     private fun terminalTool(block: () -> String): String {
         if (!terminalToolsEnabled()) {
             return errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具")
+        }
+        return block()
+    }
+
+    private fun terminalToolResult(block: () -> AgentModelClient.ToolResult): AgentModelClient.ToolResult {
+        if (!terminalToolsEnabled()) {
+            return textResult(errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具"))
         }
         return block()
     }
