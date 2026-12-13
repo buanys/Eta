@@ -249,7 +249,6 @@ internal class McpToolExecutor(
         return AgentModelClient.ToolResult(
             content = payload.toString(),
             images = images,
-            sensitive = true,
         )
     }
 
@@ -260,7 +259,6 @@ internal class McpToolExecutor(
                 .put("code", code)
                 .put("message", message)
                 .toString(),
-            sensitive = true,
         )
 
     private fun String.takeUtf8Bytes(maxBytes: Int): String {
