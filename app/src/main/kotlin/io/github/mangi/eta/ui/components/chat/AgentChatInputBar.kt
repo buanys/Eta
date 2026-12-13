@@ -82,6 +82,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -747,9 +748,13 @@ private fun ThinkingEffortSelector(
     // 供 TopLayer 宿主读取的可观察值，见下方 TopLayer 内的说明
     val openState = rememberUpdatedState(open)
     val enabledState = rememberUpdatedState(enabled)
-    // 探针：弹窗显隐的每一次变化都落盘，配合 chip-click 就能看出「点了没反应」卡在哪
-    LaunchedEffect(open) {
+    // 当前档位在色阶上的位置 -> 胶囊用的颜色与浓度
+    val levelHeat = remember(options, effort) {
+        val last = (options.size - 1).coerceAtLeast(1)
+        val position = options.indexOf(effort).takeIf { it >= 0 } ?: 0
+        position.toFloat() / last
     }
+    val levelColor = remember(levelHeat) { thinkColor(levelHeat) }
     // 弹窗自己按「无 ime 的窗口底边」决定向上还是向下展开，底部这一排会算错方向，
     // 所以照输入栏其它弹窗的老办法：先把 gap 反推出来，让它停在输入框上方。
     val popupLayout = rememberInputBarPopupLayout(
@@ -761,6 +766,8 @@ private fun ThinkingEffortSelector(
     Box {
         ThinkingEffortChip(
             effort = effort,
+            levelColor = levelColor,
+            levelHeat = levelHeat,
             enabled = enabled,
             active = open,
             onClick = {
@@ -804,6 +811,8 @@ private fun ThinkingEffortSelector(
                 anchorContent = {
                     ThinkingEffortChip(
                         effort = effort,
+                        levelColor = levelColor,
+                        levelHeat = levelHeat,
                         enabled = enabled,
                         active = true,
                         onClick = {},
@@ -830,6 +839,8 @@ private fun ThinkingEffortSelector(
 @Composable
 private fun ThinkingEffortChip(
     effort: ReasoningEffort,
+    levelColor: Color,
+    levelHeat: Float,
     enabled: Boolean,
     active: Boolean,
     onClick: () -> Unit,
@@ -839,67 +850,166 @@ private fun ThinkingEffortChip(
     val isDark = colors.surface.luminance() < 0.5f
     val ink = colors.onSurface.copy(alpha = 1f)
     val on = effort != ReasoningEffort.OFF
-    val contentColor by animateColorAsState(
+    val strength = levelHeat.coerceIn(0f, 1f)
+
+    // 图标吃满档位色，文字只带轻微色偏的近白，避免灌成实心彩色贴纸
+    val iconColor by animateColorAsState(
         targetValue = if (on) {
-            colors.primary
+            levelColor
         } else {
             ink.copy(alpha = if (isDark) 0.58f else 0.54f)
         },
         animationSpec = tween(durationMillis = 160),
-        label = "thinking_content",
+        label = "thinking_icon",
     )
-    val bgColor by animateColorAsState(
-        targetValue = if (active) {
-            colors.primary.copy(alpha = if (isDark) 0.24f else 0.14f)
-        } else if (on) {
-            colors.primary.copy(alpha = if (isDark) 0.16f else 0.09f)
+    val textColor by animateColorAsState(
+        targetValue = if (on) {
+            val neutralText = if (isDark) Color(0xFFF2F2F7) else colors.onSurface
+            androidx.compose.ui.graphics.lerp(neutralText, levelColor, 0.22f + 0.18f * strength)
         } else {
-            ink.copy(alpha = if (isDark) 0.06f else 0.038f)
+            ink.copy(alpha = if (isDark) 0.58f else 0.54f)
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "thinking_text",
+    )
+    // 底色压在 10% 以内，保持和旁边控件同一层暗半透玻璃质感
+    val bgColor by animateColorAsState(
+        targetValue = if (on) {
+            if (isDark) {
+                val base = Color(0xFF141418).copy(alpha = 0.55f)
+                androidx.compose.ui.graphics.lerp(
+                    base,
+                    levelColor.copy(alpha = if (active) 0.14f else 0.09f),
+                    0.35f + 0.45f * strength,
+                )
+            } else {
+                levelColor.copy(alpha = if (active) 0.10f else 0.06f)
+            }
+        } else {
+            ink.copy(alpha = if (isDark) 0.055f else 0.038f)
         },
         animationSpec = tween(durationMillis = 160),
         label = "thinking_bg",
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (on || active) {
-            colors.primary.copy(alpha = if (isDark) 0.30f else 0.22f)
-        } else {
-            ink.copy(alpha = if (isDark) 0.10f else 0.065f)
-        },
-        animationSpec = tween(durationMillis = 160),
-        label = "thinking_border",
-    )
+    // 边框不做均匀一圈：左上角受光最亮，往右下角自然隐进玻璃底色里
+    val borderBrush = if (on) {
+        val boost = if (active) 0.12f else 0f
+        Brush.linearGradient(
+            colors = listOf(
+                levelColor.copy(alpha = (0.36f + 0.52f * strength + boost).coerceAtMost(0.95f)),
+                levelColor.copy(alpha = (0.14f + 0.20f * strength + boost * 0.5f).coerceAtMost(0.55f)),
+                ink.copy(alpha = if (isDark) 0.06f else 0.045f),
+            ),
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                ink.copy(alpha = if (isDark) 0.12f else 0.075f),
+                ink.copy(alpha = if (isDark) 0.06f else 0.04f),
+            ),
+        )
+    }
     val label = effortLabel(effort)
     val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effort.displayName)
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    // 最高档：一缕细高光沿着上边缘玻璃棱边滑过
+    var sheenPhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(strength) {
+        if (strength < 0.999f) return@LaunchedEffect
+        val periodNanos = 2_800_000_000L
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            sheenPhase = ((now - start) % periodNanos) / periodNanos.toFloat()
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .height(30.dp)
             .alpha(if (enabled) 1f else 0.55f)
             .clip(CircleShape)
             .background(bgColor)
-            .border(0.5.dp, borderColor, CircleShape)
+            .border(0.85.dp, borderBrush, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .semantics { contentDescription = accessibilityLabel }
-            .padding(horizontal = 10.dp),
+            .semantics { contentDescription = accessibilityLabel },
     ) {
-        Icon(
-            imageVector = ImageVector.vectorResource(R.drawable.ic_atom),
-            contentDescription = null,
-            modifier = Modifier.size(14.5.dp),
-            tint = contentColor,
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.footnote1.copy(
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = contentColor,
-            maxLines = 1,
-        )
+        if (on) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                // 图标背后的同色径向光晕：只散到文字一带就收住，不把胶囊灌满
+                val iconCenterX = 17.25.dp.toPx()
+                val centerY = size.height / 2f
+                val glowRadius = 22.dp.toPx() + 8.dp.toPx() * strength
+                val glowAlpha = if (active) {
+                    0.26f + 0.28f * strength
+                } else {
+                    0.18f + 0.24f * strength
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            levelColor.copy(alpha = glowAlpha),
+                            levelColor.copy(alpha = glowAlpha * 0.25f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(iconCenterX, centerY),
+                        radius = glowRadius,
+                    ),
+                    radius = glowRadius,
+                    center = Offset(iconCenterX, centerY),
+                )
+                // Max 档：一缕细高光沿上半圈棱边滑过
+                if (strength >= 0.999f) {
+                    val bandWidth = size.width * 0.55f
+                    val sweepX = -bandWidth * 0.5f + (size.width + bandWidth) * ((sheenPhase * 1.35f) % 1f)
+                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                    val strokePx = 1.2.dp.toPx()
+                    clipRect(bottom = size.height * 0.52f) {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    levelColor.copy(alpha = 0.25f),
+                                    Color.White.copy(alpha = 0.80f),
+                                    levelColor.copy(alpha = 0.25f),
+                                    Color.Transparent,
+                                ),
+                                startX = sweepX - bandWidth / 2f,
+                                endX = sweepX + bandWidth / 2f,
+                            ),
+                            topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = corner,
+                            style = Stroke(width = strokePx),
+                            blendMode = BlendMode.Plus,
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        ) {
+            Icon(
+                imageVector = ImageVector.vectorResource(R.drawable.ic_atom),
+                contentDescription = null,
+                modifier = Modifier.size(14.5.dp),
+                tint = iconColor,
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MiuixTheme.textStyles.footnote1.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = textColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -967,6 +1077,10 @@ private fun ThinkingSliderContent(
 
     val haptic = LocalHapticFeedback.current
     val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effort.displayName)
+    // 每档一个色阶色，标签直接用它，和轨道/推子同一套配色
+    val levelColors = remember(count, lastIndex) {
+        options.indices.map { thinkColor(it.toFloat() / lastIndex) }
+    }
     val latestOptions = rememberUpdatedState(options)
     val latestIndex = rememberUpdatedState(index)
     val latestChange = rememberUpdatedState(onEffortChange)
@@ -1310,21 +1424,20 @@ private fun ThinkingSliderContent(
                     }
                 }
             }
-            // 节点：轨道上留一枚小孔，标出还有几档
+            // 节点：画成比点阵更亮的白点，作为刻度标记；深色小孔在亮轨道上像脏点
             if (count > 1) {
                 for (i in 0 until count) {
                     if (i == displayIndex) continue
                     drawCircle(
-                        color = if (isDark) Color(0xFF111111) else Color.White,
+                        color = Color.White.copy(alpha = if (isDark) 0.72f else 0.62f),
                         radius = 2.2.dp.toPx(),
                         center = Offset(xAt(i.toFloat() / lastIndex), centerY),
-                        alpha = 0.5f,
                     )
                 }
             }
-            // 推子：方形，边上压一圈淡光让它从轨道上浮起来
+            // 推子：方形，外圈光晕用当前档位的色阶色，别用主题蓝——和推子撞色
             drawRoundRect(
-                color = colors.primary.copy(alpha = 0.30f),
+                color = thinkColor(if (heat > 0f) heat else 0.35f).copy(alpha = 0.55f),
                 topLeft = Offset(thumbX - half - 2.dp.toPx(), centerY - half - 2.dp.toPx()),
                 size = Size(thumbPx + 4.dp.toPx(), thumbPx + 4.dp.toPx()),
                 cornerRadius = CornerRadius(8.dp.toPx()),
@@ -1358,6 +1471,7 @@ private fun ThinkingSliderContent(
         }
         ThinkingLevelLabels(
             labels = levelLabels,
+            levelColors = levelColors,
             currentIndex = displayIndex,
             // 档位名要和节点对齐：节点的行程是「轨道宽 - 推子宽」，所以标签也缩进半个推子
             modifier = Modifier
@@ -1368,12 +1482,12 @@ private fun ThinkingSliderContent(
     }
 }
 
-/** 档位色阶：深蓝 → 亮蓝 → 蓝紫 → 紫，四个停点等距铺开，中间档位才有连续的过渡。 */
+/** 档位色阶：清亮蓝 → 靛蓝 → 蓝紫 → 带粉的亮紫，两端拉开，中间档才分得清。 */
 private val ThinkRamp = listOf(
-    0f to Color(0xFF2B5FB0),
-    0.34f to Color(0xFF3F8CFF),
-    0.67f to Color(0xFF6E79FF),
-    1f to Color(0xFFA66BFF),
+    0f to Color(0xFF2F7BFF),
+    0.34f to Color(0xFF4E63FF),
+    0.67f to Color(0xFF8E5BFF),
+    1f to Color(0xFFC866FF),
 )
 
 private fun thinkColor(heat: Float): Color {
@@ -1416,11 +1530,11 @@ private class SliderGesture {
 @Composable
 private fun ThinkingLevelLabels(
     labels: List<String>,
+    levelColors: List<Color>,
     currentIndex: Int,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    val ink = colors.onSurface.copy(alpha = 1f)
     val isDark = colors.surface.luminance() < 0.5f
     Layout(
         modifier = modifier,
@@ -1433,11 +1547,14 @@ private fun ThinkingLevelLabels(
                         lineHeight = 14.sp,
                         fontWeight = if (i == currentIndex) FontWeight.Medium else FontWeight.Normal,
                     ),
-                    color = if (i == currentIndex) {
-                        colors.primary
-                    } else {
-                        ink.copy(alpha = if (isDark) 0.42f else 0.38f)
-                    },
+                    // 每一档用自己的色阶色；非当前档压低透明度，仍然读得出档位颜色
+                    color = levelColors.getOrNull(i)?.let { levelColor ->
+                        if (i == currentIndex) {
+                            levelColor
+                        } else {
+                            levelColor.copy(alpha = if (isDark) 0.62f else 0.58f)
+                        }
+                    } ?: colors.onSurface.copy(alpha = 0.5f),
                     maxLines = 1,
                 )
             }
