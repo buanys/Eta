@@ -65,6 +65,7 @@ internal class AgentAttachmentController(
                         return@launch
                     }
                     AgentImageCodec.StageResult.InvalidImage -> {
+                        AndroidAgentLogger.warn("attach-image rejected value=$uri")
                         withContext(Dispatchers.Main) {
                             Toast.makeText(
                                 appContext,

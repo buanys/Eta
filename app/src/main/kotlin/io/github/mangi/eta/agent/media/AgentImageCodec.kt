@@ -1,14 +1,17 @@
 package io.github.mangi.eta.agent.media
 
+import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import io.github.mangi.eta.agent.device.BoundedFileCopy
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.core.AndroidAgentLogger
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -202,21 +205,35 @@ internal object AgentImageCodec {
                 }
             }
             val inspected = inspectRecognizedImageFile(stagedFile, stagedFile.absolutePath, source, mimeHint)
-                ?: return StageResult.InvalidImage
+            if (inspected == null) {
+                AndroidAgentLogger.warn(
+                    "attach-inspect rejected value=$trimmed length=${stagedFile.length()} " +
+                        "mime=$mimeHint magic=${readHeaderHex(stagedFile)}",
+                )
+                return StageResult.InvalidImage
+            }
             completed = true
             StageResult.Success(inspected)
-        } catch (_: BoundedFileCopy.InsufficientStorageException) {
+        } catch (storage: BoundedFileCopy.InsufficientStorageException) {
             StageResult.InsufficientStorage
-        } catch (_: IOException) {
-            StageResult.InvalidImage
-        } catch (_: SecurityException) {
-            StageResult.InvalidImage
-        } catch (_: RuntimeException) {
+        } catch (failure: Exception) {
+            AndroidAgentLogger.warn(
+                "attach-stage failed value=$trimmed " +
+                    "reason=${failure::class.java.simpleName}: ${failure.message}",
+            )
             StageResult.InvalidImage
         } finally {
             if (!completed) stagedFile.delete()
         }
     }
+
+    private fun readHeaderHex(file: File): String = runCatching {
+        file.inputStream().use { input ->
+            val buf = ByteArray(HEADER_MAGIC_BYTES)
+            val read = input.read(buf)
+            buf.copyOf(read.coerceAtLeast(0)).joinToString("") { "%02x".format(it) }
+        }
+    }.getOrDefault("unreadable")
 
     fun fromReference(
         context: Context?,
@@ -332,37 +349,58 @@ internal object AgentImageCodec {
         targetDirectory: File,
     ): Long? {
         val resolver = context.contentResolver
-        val declaredSize = queryDeclaredContentSize(context, uri)
-        val streamCandidates: List<() -> InputStream?> = listOf(
-            { resolver.openInputStream(uri) },
-            { resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.createInputStream() },
-            { resolver.openFileDescriptor(uri, "r")?.let { ParcelFileDescriptor.AutoCloseInputStream(it) } },
-        )
-        for (opener in streamCandidates) {
-            try {
-                val stream = opener() ?: continue
-                stream.use { input ->
-                    destination.outputStream().use { output ->
-                        val copied = BoundedFileCopy.copyWithStorageReserve(
-                            input = input,
-                            output = output,
-                            targetDirectory = targetDirectory,
-                            declaredBytes = declaredSize,
-                        )
-                        if (copied > 0L) return copied
+        for (candidate in candidateUris(context, uri)) {
+            val declaredSize = queryDeclaredContentSize(context, candidate)
+            val streamCandidates: List<() -> InputStream?> = listOf(
+                { resolver.openInputStream(candidate) },
+                { resolver.openTypedAssetFileDescriptor(candidate, "image/*", null)?.createInputStream() },
+                { resolver.openFileDescriptor(candidate, "r")?.let { ParcelFileDescriptor.AutoCloseInputStream(it) } },
+            )
+            for (opener in streamCandidates) {
+                try {
+                    val stream = opener() ?: continue
+                    stream.use { input ->
+                        destination.outputStream().use { output ->
+                            val copied = BoundedFileCopy.copyWithStorageReserve(
+                                input = input,
+                                output = output,
+                                targetDirectory = targetDirectory,
+                                declaredBytes = declaredSize,
+                            )
+                            if (copied > 0L) {
+                                if (candidate != uri) {
+                                    AndroidAgentLogger.warn("attach-copy fallback ok from=$uri to=$candidate")
+                                }
+                                return copied
+                            }
+                        }
                     }
+                } catch (storage: BoundedFileCopy.InsufficientStorageException) {
+                    throw storage
+                } catch (failure: Exception) {
+                    // 附件读取失败时只弹一句「无法读取」，排查时必须知道是哪一步、什么异常。
+                    AndroidAgentLogger.warn(
+                        "attach-copy failed uri=$candidate declared=$declaredSize " +
+                            "reason=${failure::class.java.simpleName}: ${failure.message}",
+                    )
+                    continue
                 }
-            } catch (storage: BoundedFileCopy.InsufficientStorageException) {
-                throw storage
-            } catch (_: IOException) {
-                continue
-            } catch (_: SecurityException) {
-                continue
-            } catch (_: RuntimeException) {
-                continue
             }
         }
+        AndroidAgentLogger.warn("attach-copy exhausted uri=$uri")
         return null
+    }
+
+    /**
+     * ColorOS 相册的自建 Picker 会在选择返回后失效，三个 opener 一律 ENOENT。
+     * 它的 picker id 就是外部卷的 MediaStore `_id`，按 id 回查 MediaStore 即可读到同一张图。
+     */
+    private fun candidateUris(context: Context, uri: Uri): List<Uri> {
+        val looksLikePicker = uri.pathSegments.any { it.equals("picker", ignoreCase = true) }
+        if (!looksLikePicker) return listOf(uri)
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return listOf(uri)
+        val external = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        return listOf(uri, ContentUris.withAppendedId(external, id)).distinct()
     }
 
     private fun queryDeclaredContentSize(context: Context, uri: Uri): Long {
