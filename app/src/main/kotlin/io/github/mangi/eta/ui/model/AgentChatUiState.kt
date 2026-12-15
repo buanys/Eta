@@ -27,6 +27,7 @@ internal data class AgentChatUiState(
     val focusInputOnSync: Boolean = true,
     val appliedRuntimeRunIds: List<String> = emptyList(),
     val messageEdit: MessageEditUiState? = null,
+    val quotedMessage: QuotedMessageUi? = null,
     val roleplay: RoleplayBinding? = null,
     val roleplayMessages: RoleplayMessageState = RoleplayMessageState(),
     /** 窗口外但参与正文修订的同批消息原文；仅按需加载，不写入会话元数据。 */
@@ -58,6 +59,7 @@ data class UserMessageUi(
     val content: String,
     val images: List<String> = emptyList(),
     val isEdited: Boolean = false,
+    val createdAt: Long = 0L,
 ) : AgentChatMessageUi
 
 @Immutable
@@ -77,6 +79,7 @@ data class AgentMessageUi(
     val candidateCount: Int = 1,
     val selectedCandidate: Int = 0,
     val sources: List<MessageSourceUi> = emptyList(),
+    val createdAt: Long = 0L,
 ) : AgentChatMessageUi
 
 enum class SystemNoticeCode(val wireValue: String) {
@@ -246,3 +249,11 @@ data class MessageEditUiState(
 internal fun AgentChatHomeUiState.roleplayChatUi(): RoleplayChatUi? = roleplay?.let {
     RoleplayChatUi(characterName = it.characterName, avatarPath = it.avatarPath, userName = it.userName)
 }
+
+@Immutable
+internal data class QuotedMessageUi(
+    val messageId: String,
+    val role: String,
+    val content: String,
+    val preview: String,
+)

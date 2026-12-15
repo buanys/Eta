@@ -105,6 +105,7 @@ import io.github.mangi.eta.ui.model.MessageEditUiState
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
 import io.github.mangi.eta.ui.model.QueuedMessageUi
+import io.github.mangi.eta.ui.model.QuotedMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -179,6 +180,9 @@ internal fun AgentChatBody(
     inputSyncVersion: Int = 0,
     focusInputOnSync: Boolean = true,
     messageEdit: MessageEditUiState?,
+    quotedMessage: QuotedMessageUi? = null,
+    onQuoteMessage: (String, String, String) -> Unit = { _, _, _ -> },
+    onClearQuotedMessage: () -> Unit = {},
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onCompactContext: () -> Unit,
     canCompactContext: Boolean,
@@ -346,6 +350,9 @@ internal fun AgentChatBody(
             onRegenerateMessage = onRegenerateMessage,
             onBranchMessage = onBranchMessage,
             onSelectReplyCandidate = onSelectReplyCandidate,
+            quotedMessage = quotedMessage,
+            onClearQuotedMessage = onClearQuotedMessage,
+            onQuoteMessage = onQuoteMessage,
             onSubmitUserQuestionReply = { _, reply ->
                 sentFromKeyboard = true
                 keepBottomAnchored = true
@@ -415,6 +422,9 @@ private fun AgentChatScaffold(
     onRegenerateMessage: (String) -> Unit,
     onBranchMessage: (String) -> Unit,
     onSelectReplyCandidate: (String, Int) -> Unit,
+    quotedMessage: QuotedMessageUi?,
+    onClearQuotedMessage: () -> Unit,
+    onQuoteMessage: (String, String, String) -> Unit,
     onSubmitUserQuestionReply: (UserQuestionPromptSpec, FormattedUserQuestionReply) -> Unit,
     answeredQuestionMessageIds: Set<String>,
     onSuggestionClick: (String) -> Unit,
@@ -462,6 +472,8 @@ private fun AgentChatScaffold(
                 inputSyncVersion = inputSyncVersion,
                 focusInputOnSync = focusInputOnSync,
                 messageEdit = messageEdit,
+                quotedMessage = quotedMessage,
+                onClearQuotedMessage = onClearQuotedMessage,
                 glassBackdrop = chatBackdrop,
                 onSubmit = onSubmit,
                 onInterruptAndSubmit = onInterruptAndSubmit,
@@ -521,6 +533,7 @@ private fun AgentChatScaffold(
                     onSelectReplyCandidate = onSelectReplyCandidate,
                     onSubmitUserQuestionReply = onSubmitUserQuestionReply,
                     answeredQuestionMessageIds = answeredQuestionMessageIds,
+                    onQuoteSelectedText = onQuoteMessage,
                     onEditGeneratedImage = onAttachImage,
                     messageActionsEnabled = !isStreaming && !isCompacting && messageEdit == null,
                     editTargetMessageId = messageEdit?.targetMessageId,
@@ -558,6 +571,7 @@ internal fun AgentConversationMessages(
     onSelectReplyCandidate: (String, Int) -> Unit = { _, _ -> },
     onSubmitUserQuestionReply: ((UserQuestionPromptSpec, FormattedUserQuestionReply) -> Unit)? = null,
     answeredQuestionMessageIds: Set<String> = emptySet(),
+    onQuoteSelectedText: ((String, String, String) -> Unit)? = null,
     onEditGeneratedImage: ((String) -> Unit)? = null,
     messageActionsEnabled: Boolean = false,
     editTargetMessageId: String? = null,
@@ -919,6 +933,7 @@ internal fun AgentConversationMessages(
                                 onSelectReplyCandidate = onSelectReplyCandidate,
                                 onSubmitUserQuestionReply = if (!assistantOverlay) onSubmitUserQuestionReply else null,
                                 answeredQuestionMessageIds = answeredQuestionMessageIds,
+                                onQuoteSelectedText = if (!assistantOverlay) onQuoteSelectedText else null,
                                 onEditGeneratedImage = if (!assistantOverlay) onEditGeneratedImage else null,
                                 modifier = itemModifier,
                             )
@@ -1170,6 +1185,8 @@ internal fun AgentChatBottomBar(
     inputSyncVersion: Int,
     focusInputOnSync: Boolean,
     messageEdit: MessageEditUiState?,
+    quotedMessage: QuotedMessageUi? = null,
+    onClearQuotedMessage: () -> Unit = {},
     glassBackdrop: Backdrop?,
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit,
@@ -1248,6 +1265,8 @@ internal fun AgentChatBottomBar(
                     queuedMessages = queuedMessages,
                     inputSyncVersion = inputSyncVersion,
                     focusInputOnSync = focusInputOnSync,
+                    quotedMessage = quotedMessage,
+                    onClearQuotedMessage = onClearQuotedMessage,
                     isEditingMessage = messageEdit != null,
                     editHasLaterTurns = messageEdit?.hasLaterTurns == true,
                     preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,

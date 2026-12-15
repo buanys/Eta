@@ -36,7 +36,7 @@ import androidx.room.migration.Migration
         ContextArchiveEntryEntity::class,
         ContextConstraintEntity::class,
     ],
-    version = 41,
+    version = 42,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -101,6 +101,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_38_39,
                         MIGRATION_39_40,
                         MIGRATION_40_41,
+                        MIGRATION_41_42,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -519,6 +520,13 @@ internal abstract class EtaDatabase : RoomDatabase() {
         }
 
         /** v40 → v41：turn 身份（折叠覆盖的用户轮次消息 id）。 */
+        internal val MIGRATION_41_42 = Migration(41, 42) { database ->
+            database.execSQL(
+                "ALTER TABLE conversation_messages ADD COLUMN " +
+                    "created_at INTEGER NOT NULL DEFAULT 0"
+            )
+        }
+
         internal val MIGRATION_40_41 = Migration(40, 41) { database ->
             database.execSQL(
                 "ALTER TABLE context_archive_entries ADD COLUMN covered_turn_ids TEXT NOT NULL DEFAULT ''",

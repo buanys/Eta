@@ -80,6 +80,11 @@ internal fun AgentHomeScreen(
                     inputSyncVersion = state.inputSyncVersion,
                     focusInputOnSync = state.focusInputOnSync,
                     messageEdit = state.messageEdit,
+                    quotedMessage = state.quotedMessage,
+                    onQuoteMessage = { messageId, role, content ->
+                        onAction(AgentHomeAction.QuoteMessage(messageId, role, content))
+                    },
+                    onClearQuotedMessage = { onAction(AgentHomeAction.ClearQuotedMessage) },
                     onReasoningEffortChange = { onAction(AgentHomeAction.ReasoningEffortChanged(it)) },
                     onCompactContext = { onAction(AgentHomeAction.CompactContext) },
                     canCompactContext = state.canCompactContext,

@@ -41,7 +41,10 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +83,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
 import io.github.mangi.eta.agent.question.FormattedUserQuestionReply
@@ -353,6 +357,7 @@ internal fun ChatMessageItem(
     onEditGeneratedImage: ((String) -> Unit)? = null,
     onSubmitUserQuestionReply: ((UserQuestionPromptSpec, FormattedUserQuestionReply) -> Unit)? = null,
     answeredQuestionMessageIds: Set<String> = emptySet(),
+    onQuoteSelectedText: ((String, String, String) -> Unit)? = null,
 ) {
     when (message) {
         is UserMessageUi -> UserMessageBubble(
@@ -368,6 +373,11 @@ internal fun ChatMessageItem(
             message = message,
             allowSpeech = true,
             assistantOverlay = assistantOverlay,
+            onQuoteText = if (!assistantOverlay && onQuoteSelectedText != null) {
+                { selected -> onQuoteSelectedText(message.id, "assistant", selected) }
+            } else {
+                null
+            },
             retainedStreamingState = retainedStreamingState,
             showCopyAction = showCopyAction,
             showMessageActions = showMessageActions,
@@ -453,12 +463,58 @@ internal fun ChatMessageItem(
 
 // ── 用户消息：轻盈美观气泡 ──────────────────────────────────────────────
 
+private object EtaQuoteSelectionMenuKey
+private object EtaMoreSelectionMenuKey
+
+@Composable
+private fun MessageSelectableText(
+    fallbackContent: String,
+    onQuoteText: ((String) -> Unit)?,
+    onOpenMenu: (() -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    if (onQuoteText == null && onOpenMenu == null) {
+        SelectionContainer { content() }
+        return
+    }
+    val selectionState = rememberSelectionState()
+    val quoteLabel = stringResource(R.string.chat_action_quote_follow_up)
+    val moreLabel = stringResource(R.string.chat_action_more)
+    Box(
+        modifier = Modifier.appendTextContextMenuComponents {
+            if (onQuoteText != null) {
+                item(key = EtaQuoteSelectionMenuKey, label = quoteLabel) {
+                    val selected = selectionState.selectedTexts
+                        .joinToString("\n") { it.text }
+                        .trim()
+                        .ifBlank { fallbackContent }
+                    close()
+                    selectionState.clear()
+                    if (selected.isNotBlank()) onQuoteText(selected)
+                }
+            }
+            if (onOpenMenu != null) {
+                item(key = EtaMoreSelectionMenuKey, label = moreLabel) {
+                    close()
+                    selectionState.clear()
+                    onOpenMenu()
+                }
+            }
+        },
+    ) {
+        SelectionContainer(state = selectionState) {
+            content()
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserMessageBubble(
     message: UserMessageUi,
     assistantOverlay: Boolean,
     actionsEnabled: Boolean,
+    onQuoteText: ((String) -> Unit)? = null,
     isEditing: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -486,6 +542,11 @@ private fun UserMessageBubble(
     val imagePreviewer = LocalChatImagePreviewer.current
     val hasTextBubble = visiblePrompt.references.isNotEmpty() || visiblePrompt.request.isNotBlank()
     val canCopy = message.content.isNotBlank()
+    val showTimestamp = LocalAppearanceSettings.current.showMessageTimestamp
+    val bubbleFooterText = buildList {
+        if (showTimestamp && message.createdAt > 0L) add(formatMessageTimestamp(message.createdAt))
+        if (message.isEdited) add(stringResource(R.string.ui_edited_c36776))
+    }.joinToString(" · ")
     val bubbleContent: @Composable () -> Unit = {
         if (visiblePrompt.references.isNotEmpty()) {
             SentFileReferenceFlow(
@@ -496,7 +557,11 @@ private fun UserMessageBubble(
             )
         }
         if (visiblePrompt.request.isNotBlank()) {
-            SelectionContainer {
+            MessageSelectableText(
+                fallbackContent = visiblePrompt.request,
+                onQuoteText = onQuoteText,
+                onOpenMenu = null,
+            ) {
                 Text(
                     text = visiblePrompt.request,
                     style = MiuixTheme.textStyles.body1.copy(
@@ -507,9 +572,9 @@ private fun UserMessageBubble(
                 )
             }
         }
-        if (message.isEdited) {
+        if (bubbleFooterText.isNotBlank()) {
             Text(
-                text = stringResource(R.string.ui_edited_c36776),
+                text = bubbleFooterText,
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(top = 4.dp),
@@ -617,9 +682,9 @@ private fun UserMessageBubble(
                     ) {
                         bubbleContent()
                     }
-                } else if (message.isEdited) {
+                } else if (bubbleFooterText.isNotBlank()) {
                     Text(
-                        text = stringResource(R.string.ui_edited_c36776),
+                        text = bubbleFooterText,
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -867,6 +932,7 @@ private fun AgentMessageBlock(
     onRegenerate: () -> Unit,
     onEdit: () -> Unit = {},
     onSelectCandidate: (Int) -> Unit = {},
+    onQuoteText: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     @Suppress("DEPRECATION")
@@ -932,7 +998,11 @@ private fun AgentMessageBlock(
             }
             message.renderMarkdown -> {
                 CompositionLocalProvider(LocalMarkdownMessageId provides message.id) {
-                    SelectionContainer {
+                    MessageSelectableText(
+                        fallbackContent = message.content,
+                        onQuoteText = if (assistantOverlay || message.isStreaming) null else onQuoteText,
+                        onOpenMenu = null,
+                    ) {
                         StaticMarkdown(
                             content = message.content,
                             tone = MarkdownTone.Answer,
@@ -943,7 +1013,11 @@ private fun AgentMessageBlock(
                 }
             }
             message.content.isNotBlank() -> {
-                SelectionContainer {
+                MessageSelectableText(
+                    fallbackContent = message.content,
+                    onQuoteText = if (assistantOverlay || message.isStreaming) null else onQuoteText,
+                    onOpenMenu = null,
+                ) {
                     Text(
                         text = message.content,
                         style = MiuixTheme.textStyles.body1.copy(
@@ -954,6 +1028,17 @@ private fun AgentMessageBlock(
                     )
                 }
             }
+        }
+
+        if (!assistantOverlay && !message.isStreaming &&
+            LocalAppearanceSettings.current.showMessageTimestamp && message.createdAt > 0L
+        ) {
+            Text(
+                text = formatMessageTimestamp(message.createdAt),
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
 
         AnimatedVisibility(

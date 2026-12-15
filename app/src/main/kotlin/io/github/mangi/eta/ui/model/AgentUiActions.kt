@@ -22,6 +22,8 @@ sealed interface AgentHomeAction {
     data class FilePathAttached(val path: String) : AgentHomeAction
     data class RemoveFileReference(val id: String) : AgentHomeAction
     data class EditMessage(val id: String) : AgentHomeAction
+    data class QuoteMessage(val messageId: String, val role: String, val content: String) : AgentHomeAction
+    data object ClearQuotedMessage : AgentHomeAction
     data object CancelMessageEdit : AgentHomeAction
     data class DeleteMessage(val id: String) : AgentHomeAction
     data class RegenerateMessage(val id: String) : AgentHomeAction

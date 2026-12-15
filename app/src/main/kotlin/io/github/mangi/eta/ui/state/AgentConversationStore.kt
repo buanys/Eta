@@ -577,6 +577,7 @@ internal object AgentConversationStore {
                 content = content,
                 imagesJson = images.toJsonArrayString(),
                 isEdited = isEdited,
+                createdAt = createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
             )
 
             is AgentMessageUi -> {
@@ -604,6 +605,7 @@ internal object AgentConversationStore {
                         decodeMs = usage?.decodeMs,
                         decodeTokens = usage?.decodeTokens,
                         sourcesJson = sources.toSourcesJsonString(),
+                        createdAt = createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
                     )
                 }
             }
@@ -721,6 +723,7 @@ internal fun ConversationMessageEntity.toAgentChatMessageUi(): AgentChatMessageU
             content = content,
             images = imagesJson.toStringList(),
             isEdited = isEdited,
+            createdAt = createdAt,
         )
 
         TYPE_ASSISTANT -> AgentMessageUi(
@@ -728,6 +731,7 @@ internal fun ConversationMessageEntity.toAgentChatMessageUi(): AgentChatMessageU
             content = content,
             isStreaming = false,
             renderMarkdown = renderMarkdown ?: true,
+            createdAt = createdAt,
             usage = TokenUsageUi(
                 contextTokens = contextTokens,
                 inputTokens = inputTokens,

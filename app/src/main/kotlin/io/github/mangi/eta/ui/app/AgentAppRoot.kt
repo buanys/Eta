@@ -1283,6 +1283,8 @@ fun AgentAppRoot(
                             is AgentHomeAction.RemoveFileReference ->
                                 agentState.removePendingFileReference(action.id)
                             is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
+                            is AgentHomeAction.QuoteMessage -> agentState.quoteMessage(action.messageId, action.role, action.content)
+                            AgentHomeAction.ClearQuotedMessage -> agentState.clearQuotedMessage()
                             AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
                             is AgentHomeAction.DeleteMessage -> {
                                 agentState.messageRevisionImpact(action.id)?.let { impact ->

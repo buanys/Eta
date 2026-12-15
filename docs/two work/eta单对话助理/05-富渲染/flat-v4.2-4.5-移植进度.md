@@ -22,8 +22,8 @@
 | 15 | 多桌面图标与自定义快捷方式 | 🚧 | 已移植 8 套图标资源、manifest 8 个 activity-alias、AppIconManager/Catalog/CustomShortcutHelper、设置页入口并编译通过；待真机验证 |
 | 16 | doctor 自助排障 | 🚧 | 已移植 SelfHelpDoctorScreen、内置 eta-flat-doctor skill（文案/链接改为 Eta 自有）、设置页入口并编译通过；待真机验证 |
 | 17 | 悬浮胶囊布局策略、开屏建议、overlay 样式 | 🚧 | 空屏建议目录/模式/隐藏问候已移植并接入聊天空态与设置页；悬浮胶囊布局策略本地上游已有等价多态拖拽/磁吸模型故不重复搬；overlay 液态玻璃表面样式已接输入栏；待真机验证 |
-| 24 | 选中引用（v4.1.0） | ⬜ | |
-| 25 | 消息时间戳（v4.1.0） | ⬜ | |
+| 24 | 选中引用（v4.1.0） | 🚧 | 已移植 ChatMessageFormatting 与文本选区「引用追问」菜单、QuotedMessageUi/状态/输入栏引用条/提交前缀、HomeScreen/AgentAppRoot 接线；编译通过；待单测与真机验证 |
+| 25 | 消息时间戳（v4.1.0） | 🚧 | 已加 created_at 列迁移（eta.db v42）、UI 模型 createdAt、气泡时间显示与设置开关；编译通过；待真机迁移验证 |
 
 ## 二、碰数据库的移植项
 

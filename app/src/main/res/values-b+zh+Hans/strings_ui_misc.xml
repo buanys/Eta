@@ -292,4 +292,7 @@
     <string name="photo_picker_fallback_summary">无法从系统照片选择器读取该图片（常见于系统垃圾清理破坏了媒体缓存）。可改用备用文档选择器选图，或直接在系统相册点「分享 → Eta」发送。</string>
     <string name="photo_picker_fallback_action">改用备用选择器</string>
     <string name="ui_update_badge_new_version">发现新版本 v%1$s</string>
+  <string name="chat_action_quote_follow_up">引用追问</string>
+  <string name="chat_action_more">更多</string>
+    <string name="chat_action_cancel_quote">取消引用</string>
 </resources>

@@ -65,6 +65,9 @@ import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
 import io.github.mangi.eta.ui.model.ProjectSummaryUi
 import io.github.mangi.eta.ui.model.QueuedMessageUi
+import io.github.mangi.eta.ui.components.chat.buildQuotedPreview
+import io.github.mangi.eta.ui.components.chat.prependQuotedMessage
+import io.github.mangi.eta.ui.model.QuotedMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
@@ -1802,18 +1805,43 @@ internal class AgentAppState(
         }
     }
 
+    fun quoteMessage(messageId: String, role: String, content: String) {
+        if (!homeState.isConversationLoaded) return
+        val preview = buildQuotedPreview(content)
+        if (preview.isBlank()) return
+        val next = homeState.copy(
+            quotedMessage = QuotedMessageUi(
+                messageId = messageId,
+                role = role,
+                content = content,
+                preview = preview,
+            ),
+            messageEdit = null,
+            inputSyncVersion = homeState.inputSyncVersion + 1,
+            focusInputOnSync = true,
+        )
+        updateCurrentConversation(next, updateTimestamp = false)
+    }
+
+    fun clearQuotedMessage() {
+        if (homeState.quotedMessage == null) return
+        updateCurrentConversation(homeState.copy(quotedMessage = null), updateTimestamp = false)
+    }
+
     private fun submitOrQueueCurrentMessage(
         submittedText: String?,
         immediateInterrupt: Boolean,
     ) {
         if (!homeState.isConversationLoaded || homeState.isCompacting ||
             selectedConversationId in pendingConversationDeletes) return
-        val prompt = (submittedText ?: homeState.input).trim()
+        val rawPrompt = (submittedText ?: homeState.input).trim()
         val pendingImages = homeState.pendingImages
         val pendingFileReferences = homeState.pendingFileReferences
-        if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty()) {
+        if (rawPrompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty()) {
             return
         }
+        val activeQuote = if (homeState.messageEdit == null) homeState.quotedMessage else null
+        val prompt = prependQuotedMessage(activeQuote, rawPrompt)
         if (!homeState.isStreaming) {
             homeState.messageEdit?.takeIf { it.preserveFollowingMessages }?.let { edit ->
                 val updated = RoleplayConversationReducer.edit(homeState, edit.targetMessageId, prompt) ?: return
@@ -1854,7 +1882,7 @@ internal class AgentAppState(
             )
             if (immediateInterrupt && pendingImages.isNotEmpty()) {
                 updateCurrentConversation(
-                    state = AgentMessageQueueReducer.enqueueAtHead(homeState, queued),
+                    state = AgentMessageQueueReducer.enqueueAtHead(homeState.copy(quotedMessage = null), queued),
                     updateTimestamp = false,
                 )
                 Toast.makeText(
@@ -1865,7 +1893,7 @@ internal class AgentAppState(
                 return
             }
             updateCurrentConversation(
-                state = AgentMessageQueueReducer.enqueue(homeState, queued),
+                state = AgentMessageQueueReducer.enqueue(homeState.copy(quotedMessage = null), queued),
                 updateTimestamp = false,
             )
             if (immediateInterrupt) {
@@ -1909,7 +1937,7 @@ internal class AgentAppState(
         }
         dispatchMessageToConversation(
             conversationId = conversationId,
-            state = homeState,
+            state = if (activeQuote != null) homeState.copy(quotedMessage = null) else homeState,
             prompt = prompt,
             pendingImages = pendingImages,
             pendingFileReferences = pendingFileReferences,
