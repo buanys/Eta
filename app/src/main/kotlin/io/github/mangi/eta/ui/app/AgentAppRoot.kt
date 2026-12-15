@@ -3,6 +3,8 @@ package io.github.mangi.eta.ui.app
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -15,6 +17,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -67,11 +70,15 @@ import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.CrashReportStore
+import io.github.mangi.eta.core.CrashReportSummary
 import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.TextButton
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.SafeUriHandlerHost
 import io.github.mangi.eta.ui.components.DialogActions
@@ -202,6 +209,16 @@ fun AgentAppRoot(
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
     val settingsDetailStack = rememberNavBackStack<AppRoute>()
+    var unreadCrash by remember { mutableStateOf<CrashReportSummary?>(null) }
+    var retainedCrash by remember { mutableStateOf<CrashReportSummary?>(null) }
+    if (unreadCrash != null) retainedCrash = unreadCrash
+    val currentRoute = backStack.lastOrNull()
+    LaunchedEffect(currentRoute) {
+        currentRoute?.let { CrashReportStore.recordRoute(it::class.simpleName.orEmpty()) }
+    }
+    LaunchedEffect(Unit) {
+        unreadCrash = withContext(Dispatchers.IO) { CrashReportStore.peekUnreadCrash(context) }
+    }
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     val detailNavigator = remember(settingsDetailStack) { AgentNavigator(settingsDetailStack) }
     val windowWidthDp = rememberWindowWidthDp()
@@ -1814,6 +1831,81 @@ fun AgentAppRoot(
             )
         },
     )
+
+    val activeCrash = unreadCrash ?: retainedCrash
+    GlassDialog(
+        show = unreadCrash != null,
+        backdrop = sceneBackdrop,
+        title = stringResource(R.string.crash_resume_dialog_title),
+        summary = activeCrash?.let { summary ->
+            stringResource(R.string.crash_resume_dialog_summary, summary.headline)
+        },
+        onDismissRequest = {
+            CrashReportStore.markUnreadCrashHandled(context)
+            unreadCrash = null
+        },
+        onDismissFinished = { if (unreadCrash == null) retainedCrash = null },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = stringResource(R.string.crash_action_copy),
+                    onClick = {
+                        val report = activeCrash ?: return@TextButton
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                            ClipData.newPlainText("Eta Crash Report", report.reportText),
+                        )
+                        Toast.makeText(
+                            context.applicationContext,
+                            context.getString(R.string.crash_copied_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        CrashReportStore.markUnreadCrashHandled(context)
+                        unreadCrash = null
+                    },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = stringResource(R.string.crash_action_share),
+                    onClick = {
+                        val report = activeCrash ?: return@TextButton
+                        val shareIntent = CrashReportStore.createShareDiagnosticIntent(context, report.reportText)
+                        if (shareIntent != null) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(shareIntent, context.getString(R.string.crash_action_share)),
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    context.applicationContext,
+                                    context.getString(R.string.crash_share_failed),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        CrashReportStore.markUnreadCrashHandled(context)
+                        unreadCrash = null
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            TextButton(
+                text = stringResource(R.string.crash_resume_dismiss),
+                onClick = {
+                    CrashReportStore.markUnreadCrashHandled(context)
+                    unreadCrash = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 
     var retainedProjectDelete by remember { mutableStateOf<Project?>(null) }
     projectDeleteTarget?.let { retainedProjectDelete = it }

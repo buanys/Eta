@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="crash_page_title">Eta 剛才意外結束</string>
+  <string name="crash_page_subtitle">已自動為你儲存本機診斷報告。請複製或分享給開發者，協助快速定位修復。</string>
+  <string name="crash_page_default_headline">程序意外終止</string>
+  <string name="crash_action_copy">一鍵複製診斷報告</string>
+  <string name="crash_action_share">分享診斷日誌檔案</string>
+  <string name="crash_action_restart">重新啟動應用</string>
+  <string name="crash_copied_toast">診斷報告已複製至剪貼簿</string>
+  <string name="crash_share_failed">無法分享診斷日誌檔案</string>
+  <string name="crash_resume_dialog_title">偵測到上次應用意外結束</string>
+  <string name="crash_resume_dialog_summary">已自動儲存本機診斷報告（%1$s），可複製或分享傳送至回報群以便排查。</string>
+  <string name="crash_resume_dismiss">忽略</string>
+  <string name="crash_overlay_title">Eta 發生閃退</string>
+  <string name="crash_overlay_copy_log">複製完整日誌</string>
+  <string name="crash_overlay_open_detail">詳情 / 分享</string>
+  <string name="crash_overlay_close">關閉</string>
+  <string name="crash_log_path_label">本機日誌路徑（點擊複製）：</string>
+  <string name="crash_path_copied_toast">日誌路徑已複製至剪貼簿</string>
+  <string name="crash_notification_channel_name">崩潰診斷提醒</string>
+  <string name="crash_notification_channel_desc">應用意外結束時顯示本機日誌路徑並可一鍵開啟診斷頁</string>
+  <string name="crash_notification_title">Eta 剛才意外結束</string>
+  <string name="crash_notification_body">%1$s\n日誌已儲存至：%2$s</string>
+  <string name="crash_action_ask_eta">讓 Eta 幫我分析當機</string>
+</resources>

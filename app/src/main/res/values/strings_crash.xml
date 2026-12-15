@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="crash_page_title">Eta stopped unexpectedly</string>
+  <string name="crash_page_subtitle">A local diagnostic report has been saved. Please copy or share it in the feedback channel so we can fix it quickly.</string>
+  <string name="crash_page_default_headline">Unexpected process crash</string>
+  <string name="crash_action_copy">Copy Diagnostic Report</string>
+  <string name="crash_action_share">Share Log File</string>
+  <string name="crash_action_restart">Restart App</string>
+  <string name="crash_copied_toast">Diagnostic report copied</string>
+  <string name="crash_share_failed">Unable to share log file</string>
+  <string name="crash_resume_dialog_title">Previous unexpected exit detected</string>
+  <string name="crash_resume_dialog_summary">A diagnostic report was saved locally (%1$s). Copy or share it to help troubleshoot.</string>
+  <string name="crash_resume_dismiss">Dismiss</string>
+  <string name="crash_overlay_title">Eta Crashed</string>
+  <string name="crash_overlay_copy_log">Copy Log</string>
+  <string name="crash_overlay_open_detail">Details / Share</string>
+  <string name="crash_overlay_close">Close</string>
+  <string name="crash_log_path_label">Local log path (tap to copy):</string>
+  <string name="crash_path_copied_toast">Log path copied to clipboard</string>
+  <string name="crash_notification_channel_name">Crash Diagnostics</string>
+  <string name="crash_notification_channel_desc">Show local log path and diagnostic actions after an unexpected crash</string>
+  <string name="crash_notification_title">Eta stopped unexpectedly</string>
+  <string name="crash_notification_body">%1$s\nLog saved to: %2$s</string>
+  <string name="crash_action_ask_eta">Ask Eta AI to Analyze Crash</string>
+</resources>

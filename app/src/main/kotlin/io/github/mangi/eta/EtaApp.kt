@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.CrashReportStore
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -31,10 +32,12 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
     override fun onCreate() {
         super.onCreate()
         AppStrings.init(this)
+        CrashReportStore.install(this)
         Prefs.initLocal(this)
         if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
             return
         }
+        CrashReportStore.checkSystemExitCrash(this)
         container = AppContainer(this).also(AppContainer::initialize)
         McpServerHostSettingsRepository.init(this)
         XposedServiceHelper.registerListener(this)

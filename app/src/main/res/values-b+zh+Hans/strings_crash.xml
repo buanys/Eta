@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="crash_page_title">Eta 刚才意外退出了</string>
+  <string name="crash_page_subtitle">已自动为你记录本地诊断报告。请复制或分享给开发者，帮助快速定位修复。</string>
+  <string name="crash_page_default_headline">进程意外终止</string>
+  <string name="crash_action_copy">一键复制诊断报告</string>
+  <string name="crash_action_share">分享诊断日志文件</string>
+  <string name="crash_action_restart">重新启动应用</string>
+  <string name="crash_copied_toast">诊断报告已复制到剪贴板</string>
+  <string name="crash_share_failed">无法分享诊断日志文件</string>
+  <string name="crash_resume_dialog_title">检测到上次应用意外退出</string>
+  <string name="crash_resume_dialog_summary">已自动保存本地诊断报告（%1$s），可复制或分享发送至反馈群以便排查。</string>
+  <string name="crash_resume_dismiss">忽略</string>
+  <string name="crash_overlay_title">Eta 发生闪退</string>
+  <string name="crash_overlay_copy_log">复制完整日志</string>
+  <string name="crash_overlay_open_detail">详情 / 分享</string>
+  <string name="crash_overlay_close">关闭</string>
+  <string name="crash_log_path_label">本地日志路径（点击复制）：</string>
+  <string name="crash_path_copied_toast">日志路径已复制到剪贴板</string>
+  <string name="crash_notification_channel_name">崩溃诊断提醒</string>
+  <string name="crash_notification_channel_desc">应用意外退出时显示本地日志路径并可一键打开诊断页</string>
+  <string name="crash_notification_title">Eta 刚才意外退出了</string>
+  <string name="crash_notification_body">%1$s\n日志已保存至：%2$s</string>
+  <string name="crash_action_ask_eta">让 Eta 帮我分析崩溃</string>
+</resources>
