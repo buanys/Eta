@@ -39,6 +39,7 @@ internal class AgentTraceFormatter {
         return when (toolCall.name) {
             BROWSER_TOOL_NAME -> summarizeBrowserArguments(toolCall.argumentsJson)
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
+            "image_search" -> AppStrings.get(R.string.trace_arg_image_search, "搜索图片")
             AgentArchiveToolCatalog.SEARCH_ARCHIVE -> "检索上下文归档"
             AgentConstraintToolCatalog.CONSTRAINT -> "管理显式约束"
             AgentWorkingStateToolCatalog.WORKING_STATE -> "更新任务状态卡"
@@ -421,7 +422,9 @@ internal class AgentTraceFormatter {
         } else {
             toolName
         }
-        if (effectiveName == "web_search" || effectiveName == "fetch_url") return summarizeWebResult(effectiveName, json)
+        if (effectiveName == "web_search" || effectiveName == "image_search" || effectiveName == "fetch_url") {
+            return summarizeWebResult(effectiveName, json)
+        }
         // 终端 exit_code != 0 时 ok=false 但没有 code 字段，必须走专用分支保留退出码与输出
         if (effectiveName in AgentTerminalToolCatalog.names || effectiveName == "run_command") {
             return summarizeTerminalResult(effectiveName, json)
@@ -501,13 +504,27 @@ internal class AgentTraceFormatter {
         val done = AppStrings.get(R.string.trace_res_done, "完成")
         if (json == null) return done
         if (!json.optBoolean("ok", true)) {
-            val failedLabel = if (toolName == "web_search") {
-                AppStrings.get(R.string.trace_res_web_search_failed, "网页搜索失败")
-            } else {
-                AppStrings.get(R.string.trace_res_web_fetch_failed, "网页读取失败")
+            val failedLabel = when (toolName) {
+                "web_search" -> AppStrings.get(R.string.trace_res_web_search_failed, "网页搜索失败")
+                "image_search" -> AppStrings.get(R.string.trace_res_image_search_failed, "图片搜索失败")
+                else -> AppStrings.get(R.string.trace_res_web_fetch_failed, "网页读取失败")
             }
             val code = json.optString("code").takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
             return listOfNotNull(failedLabel, code?.let { "code=$it" }).joinToString(" · ")
+        }
+        if (toolName == "image_search") {
+            val count = json.optJSONArray("results")?.length() ?: json.firstNonNegativeInt("count")
+            return when (count) {
+                null -> done
+                0 -> AppStrings.get(R.string.trace_res_no_results, "未找到相关结果")
+                else -> AppStrings.quantity(
+                    R.plurals.trace_res_image_search_found,
+                    count,
+                    "找到 %1\$d 张图片",
+                    "找到 %1\$d 张图片",
+                    count,
+                )
+            }
         }
         if (toolName == "web_search") {
             val count = json.optJSONArray("results")?.length() ?: json.firstNonNegativeInt("count")

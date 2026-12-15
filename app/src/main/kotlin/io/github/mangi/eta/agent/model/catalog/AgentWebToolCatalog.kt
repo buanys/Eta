@@ -18,6 +18,21 @@ internal object AgentWebToolCatalog {
                 .put("additionalProperties", false),
         ))
         tools.put(AgentToolSchema.function(
+            name = "image_search",
+            description = "搜索公开网页图片或插画，直接返回可用图片直链、缩略图兜底链接、防盗链 referer、来源站点与尺寸比例。若用户在内置浏览器已登录 Pixiv 且指定 source=\"pixiv\"，可拉取作品标题、画师和热度。拿到结果后请用 `eta-gallery`（`layout: \"stack\"`）展示给用户。",
+            parameters = JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject()
+                    .put("query", text("要搜索的图片关键词或作品/角色名。", 500))
+                    .put("max_results", integer("最多返回图片数，默认 6。", 1, 10).put("default", 6))
+                    .put("source", JSONObject()
+                        .put("type", "string")
+                        .put("description", "可选来源限定：web（默认全网搜图）、pixiv（优先 Pixiv 插画），或 site:域名。")
+                        .put("maxLength", 120)))
+                .put("required", JSONArray().put("query"))
+                .put("additionalProperties", false),
+        ))
+        tools.put(AgentToolSchema.function(
             name = "fetch_url",
             description = "读取 HTTP(S) 网页静态正文（不执行 JS，不继承浏览器登录态）。首次传 url；续页仅传返回的 document_id 与 next_offset_chars，缓存失效再重传 url；需登录或动态交互改用 browser_use。",
             parameters = JSONObject()

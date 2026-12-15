@@ -161,8 +161,15 @@ internal sealed interface ChatImageLoadState {
 internal fun rememberChatImageBitmap(
     source: String,
     maxDimensionPx: Int = 1600,
+    referer: String? = null,
+    fallbackUrl: String? = null,
 ): ImageBitmap? =
-    (rememberChatImageState(source = source, maxDimensionPx = maxDimensionPx) as? ChatImageLoadState.Loaded)?.bitmap
+    (rememberChatImageState(
+        source = source,
+        maxDimensionPx = maxDimensionPx,
+        referer = referer,
+        fallbackUrl = fallbackUrl,
+    ) as? ChatImageLoadState.Loaded)?.bitmap
 
 /**
  * 三态图片解码器（Loading / Loaded / Failed）。
@@ -174,8 +181,12 @@ internal fun rememberChatImageState(
     source: String,
     maxDimensionPx: Int = 1600,
     retryNonce: Int = 0,
+    referer: String? = null,
+    fallbackUrl: String? = null,
 ): ChatImageLoadState {
-    val cacheKey = remember(source, maxDimensionPx) { "$maxDimensionPx|$source" }
+    val cacheKey = remember(source, maxDimensionPx, referer, fallbackUrl) {
+        "$maxDimensionPx|$source|${referer.orEmpty()}|${fallbackUrl.orEmpty()}"
+    }
     val initialState = remember(cacheKey, retryNonce) {
         if (source.isBlank()) {
             ChatImageLoadState.Failed
@@ -212,6 +223,8 @@ internal fun rememberChatImageState(
                 url = source,
                 maxDimensionPx = maxDimensionPx,
                 forceRefresh = retryNonce > 0,
+                referer = referer,
+                fallbackUrl = fallbackUrl,
             )
         } else {
             withContext(Dispatchers.IO) {

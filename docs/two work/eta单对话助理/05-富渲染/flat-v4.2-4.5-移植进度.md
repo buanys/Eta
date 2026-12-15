@@ -8,7 +8,7 @@
 
 | # | 项目 | 状态 | 证据 / 备注 |
 |---|---|---|---|
-| 1 | `image_search` 搜图 + 配套富格式（eta-gallery 叠卡、eta-ui 直跳、裸链、网络图防盗链/Cookie/fallback） | ⬜ | |
+| 1 | `image_search` 搜图 + 配套富格式（eta-gallery 叠卡、eta-ui 直跳、裸链、网络图防盗链/Cookie/fallback） | 🚧 | 已移植并编译通过（PublicImageSearch + 工具四处登记 + 画面/预览器透传 referer/fallback + MarkdownInline/ChatNetworkImageLoader/EtaImageGridCard 更新）；待单测与真机验证 |
 | 2 | 崩溃报告（CrashReportStore / CrashReportActivity / 免 Root 日志路径） | 🚧 | 已移植并编译通过（2026-12-15），含 EtaApp 安装、日志面包屑、resume 弹窗；待真机验证 |
 | 3 | 外链安全确认（ExternalLinkPolicy / SafeUriHandlerHost） | 🚧 | 已移植并编译通过（2026-12-15 `:app:compileDebugKotlin`），待真机验证 |
 | 4 | update.json 多镜像更新 + 静默检查更新（改用自己的源） | 🚧 | 已移植并编译通过；源改为 buanys/Eta，新增根目录 update.json，静默检查接入 AgentAppRoot 与设置页；待真机验证 |
