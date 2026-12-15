@@ -564,6 +564,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.AppearanceSettings -> stringResource(R.string.appearance_title)
     is AppRoute.AppIconSettings -> stringResource(R.string.app_icon_settings_title)
     is AppRoute.SelfHelpDoctor -> stringResource(R.string.self_help_doctor_title)
+    is AppRoute.ContextArchiveSettings -> stringResource(R.string.settings_context_archive_title)
     is AppRoute.DataBackup -> stringResource(R.string.data_backup_title)
     is AppRoute.Memory -> stringResource(R.string.route_memory)
     is AppRoute.LinuxEnvironment -> stringResource(R.string.route_linux_environment)

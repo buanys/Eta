@@ -62,7 +62,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.setValue
 
 @Composable
-private fun SettingsGroupCard(content: @Composable () -> Unit) {
+internal fun SettingsGroupCard(content: @Composable () -> Unit) {
     Card(
         modifier = Modifier
             .padding(horizontal = 12.dp)
@@ -429,10 +429,10 @@ private fun SettingsPageContent(
             }
         },
     ) {
-        item(key = "section_agent_title") {
-            SmallTitle(stringResource(R.string.settings_llm_providers))
+        item(key = "section_model_conversation_title") {
+            SmallTitle(stringResource(R.string.settings_model_conversation))
         }
-        item(key = "section_agent") {
+        item(key = "section_model_conversation") {
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.ui_model_provider_e8c7f5),
@@ -456,14 +456,6 @@ private fun SettingsPageContent(
                         enabled = false,
                     )
                 }
-            }
-        }
-
-        item(key = "section_conversation_memory_title") {
-            SmallTitle(stringResource(R.string.settings_conversation_memory))
-        }
-        item(key = "section_conversation_memory") {
-            SettingsGroupCard {
                 GlassDropdownPreference(
                     title = stringResource(R.string.settings_startup_conversation),
                     items = startupConversationItems,
@@ -480,6 +472,12 @@ private fun SettingsPageContent(
                     history = enhancementHistory,
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.settings_context_archive_title),
+                    summary = stringResource(R.string.settings_context_archive_summary),
+                    onClick = { onNavigate(AppRoute.ContextArchiveSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.ContextArchiveSettings),
+                )
+                ArrowPreference(
                     title = stringResource(R.string.conversation_title_settings_title),
                     onClick = { onNavigate(AppRoute.ConversationTitleSettings) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.ConversationTitleSettings),
@@ -492,72 +490,8 @@ private fun SettingsPageContent(
             }
         }
 
-        item(key = "section_context_archive_title") {
-            SmallTitle("上下文温层与压缩")
-        }
-        item(key = "section_context_archive") {
-            val halfLifeOptions = listOf(7, 14, 30, 60, 90)
-            val pruneIdleOptions = listOf(30, 60, 120, 180)
-            val retentionOptions = listOf(0, 30, 90, 180, 365)
-            val triggerOptions = listOf(60, 70, 80, 85, 90, 95)
-            val retentionLabels = listOf("不按时间清理", "30 天", "90 天", "180 天", "365 天")
-            var halfLifeDays by remember { mutableStateOf(Prefs.getInt(Prefs.Keys.AGENT_CONTEXT_ARCHIVE_HALF_LIFE_DAYS)) }
-            var pruneIdleDays by remember { mutableStateOf(Prefs.getInt(Prefs.Keys.AGENT_CONTEXT_ARCHIVE_PRUNE_IDLE_DAYS)) }
-            var retentionDays by remember { mutableStateOf(Prefs.getInt(Prefs.Keys.AGENT_CONTEXT_ARCHIVE_RETENTION_DAYS)) }
-            var triggerPercent by remember { mutableStateOf(Prefs.getInt(Prefs.Keys.AGENT_AUTO_COMPACTION_TRIGGER_PERCENT)) }
-            SettingsGroupCard {
-                SwitchPref(
-                    context = context,
-                    prefs = agentPrefs,
-                    title = "温层衰减",
-                    summary = "按闲置时间降低归档强度；关闭后只保留条目，不做降级",
-                    key = Prefs.Keys.AGENT_CONTEXT_ARCHIVE_DECAY_ENABLED,
-                    history = enhancementHistory,
-                )
-                GlassDropdownPreference(
-                    title = "自动压缩触发线",
-                    items = triggerOptions.map { "$it%" },
-                    selectedIndex = triggerOptions.indexOf(triggerPercent).coerceAtLeast(0),
-                    backdrop = currentGlassOverlayBackdrop(),
-                    onSelectedIndexChange = { index ->
-                        triggerPercent = triggerOptions[index]
-                        Prefs.setInt(Prefs.Keys.AGENT_AUTO_COMPACTION_TRIGGER_PERCENT, triggerPercent)
-                    },
-                )
-                GlassDropdownPreference(
-                    title = "温层衰减半衰期",
-                    items = halfLifeOptions.map { "$it 天" },
-                    selectedIndex = halfLifeOptions.indexOf(halfLifeDays).coerceAtLeast(0),
-                    backdrop = currentGlassOverlayBackdrop(),
-                    onSelectedIndexChange = { index ->
-                        halfLifeDays = halfLifeOptions[index]
-                        Prefs.setInt(Prefs.Keys.AGENT_CONTEXT_ARCHIVE_HALF_LIFE_DAYS, halfLifeDays)
-                    },
-                )
-                GlassDropdownPreference(
-                    title = "多久未命中才允许清理",
-                    items = pruneIdleOptions.map { "$it 天" },
-                    selectedIndex = pruneIdleOptions.indexOf(pruneIdleDays).coerceAtLeast(0),
-                    backdrop = currentGlassOverlayBackdrop(),
-                    onSelectedIndexChange = { index ->
-                        pruneIdleDays = pruneIdleOptions[index]
-                        Prefs.setInt(Prefs.Keys.AGENT_CONTEXT_ARCHIVE_PRUNE_IDLE_DAYS, pruneIdleDays)
-                    },
-                )
-                GlassDropdownPreference(
-                    title = "温层条目保留期限",
-                    items = retentionLabels,
-                    selectedIndex = retentionOptions.indexOf(retentionDays).coerceAtLeast(0),
-                    backdrop = currentGlassOverlayBackdrop(),
-                    onSelectedIndexChange = { index ->
-                        retentionDays = retentionOptions[index]
-                        Prefs.setInt(Prefs.Keys.AGENT_CONTEXT_ARCHIVE_RETENTION_DAYS, retentionDays)
-                    },
-                )
-            }
-        }
         item(key = "section_extensions_title") {
-            SmallTitle(stringResource(R.string.settings_extensions))
+            SmallTitle(stringResource(R.string.settings_extensions_tools))
         }
         item(key = "section_extensions") {
             SettingsGroupCard {
@@ -618,14 +552,6 @@ private fun SettingsPageContent(
                         }
                     },
                 )
-            }
-        }
-
-        item(key = "section_tools_title") {
-            SmallTitle(stringResource(R.string.ui_tool_a72ef1))
-        }
-        item(key = "section_tools") {
-            SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.settings_tools_list),
                     onClick = { onNavigate(AppRoute.Tools) },
@@ -690,7 +616,7 @@ private fun SettingsPageContent(
         }
 
         item(key = "section_assistant_takeover_title") {
-            SmallTitle(stringResource(R.string.ui_system_assistant_takes_over_f46043))
+            SmallTitle(stringResource(R.string.settings_system_assistant_gestures))
         }
         item(key = "section_assistant_takeover") {
             SettingsGroupCard {
@@ -720,15 +646,8 @@ private fun SettingsPageContent(
                         key = Prefs.Keys.ASSISTANT_AUTO_CONFIG,
                     )
                 }
-            }
-        }
 
-        if (prefs != null || hasConnectedFramework) {
-            item(key = "section_circle_to_search_title") {
-                SmallTitle(stringResource(R.string.ui_search_in_one_turn_179584))
-            }
-            item(key = "section_circle_to_search") {
-                SettingsGroupCard {
+            if (prefs != null || hasConnectedFramework) {
                     SwitchPref(
                         context = context,
                         prefs = prefs,
@@ -741,7 +660,7 @@ private fun SettingsPageContent(
                         title = stringResource(R.string.ui_long_press_with_two_fingers_to_trigger_a_circle_sear_ab597a),
                         key = Prefs.Keys.DOUBLE_FINGER_CIRCLE_TO_SEARCH,
                     )
-                }
+            }
             }
         }
 
@@ -848,7 +767,7 @@ private fun SettingsPageContent(
 }
 
 @Composable
-private fun SwitchPref(
+internal fun SwitchPref(
     context: Context,
     prefs: SharedPreferences?,
     title: String,
@@ -986,7 +905,9 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.AppIconSettings,
     -> AppRoute.AppearanceSettings
 
-    AppRoute.SelfHelpDoctor -> AppRoute.Settings
+    AppRoute.SelfHelpDoctor,
+    AppRoute.ContextArchiveSettings,
+    -> AppRoute.Settings
 
     AppRoute.SpeechSettings,
     AppRoute.SpeechRecognition,

@@ -305,4 +305,9 @@
   <string name="chat_action_quote_follow_up">Quote &amp; ask</string>
   <string name="chat_action_more">More</string>
     <string name="chat_action_cancel_quote">Cancel quote</string>
+    <string name="settings_model_conversation">Models &amp; Conversation</string>
+    <string name="settings_extensions_tools">Extensions &amp; Tools</string>
+    <string name="settings_system_assistant_gestures">System Assistant &amp; Gestures</string>
+    <string name="settings_context_archive_title">Context Archive &amp; Compaction</string>
+    <string name="settings_context_archive_summary">Compaction trigger, decay and cleanup policy</string>
 </resources>

@@ -94,6 +94,9 @@ sealed interface AppRoute : NavKey {
     data object SelfHelpDoctor : AppRoute
 
     @Serializable
+    data object ContextArchiveSettings : AppRoute
+
+    @Serializable
     data object SpeechSettings : AppRoute
 
     @Serializable

@@ -295,4 +295,9 @@
   <string name="chat_action_quote_follow_up">引用追问</string>
   <string name="chat_action_more">更多</string>
     <string name="chat_action_cancel_quote">取消引用</string>
+    <string name="settings_model_conversation">模型与对话</string>
+    <string name="settings_extensions_tools">扩展与工具</string>
+    <string name="settings_system_assistant_gestures">系统助手与手势</string>
+    <string name="settings_context_archive_title">上下文温层与压缩</string>
+    <string name="settings_context_archive_summary">自动压缩触发线、温层衰减与清理策略</string>
 </resources>

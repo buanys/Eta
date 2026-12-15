@@ -79,6 +79,7 @@ import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.AppIconSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.SelfHelpDoctorScreen
+import io.github.mangi.eta.ui.screens.settings.ContextArchiveSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -1046,6 +1047,9 @@ fun AgentAppRoot(
         }
         secondaryEntry<AppRoute.AppIconSettings>(swipeDismiss, showTopBarBackButton) {
             AppIconSettingsScreen(onBack = onPop)
+        }
+        secondaryEntry<AppRoute.ContextArchiveSettings>(swipeDismiss, showTopBarBackButton) {
+            ContextArchiveSettingsScreen(onBack = onPop)
         }
         secondaryEntry<AppRoute.SelfHelpDoctor>(swipeDismiss, showTopBarBackButton) {
             SelfHelpDoctorScreen(
@@ -2084,6 +2088,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.AppearanceSettings,
     AppRoute.AppIconSettings,
     AppRoute.SelfHelpDoctor,
+    AppRoute.ContextArchiveSettings,
     AppRoute.SpeechSettings,
     AppRoute.SpeechRecognition,
     AppRoute.SpeechSynthesis,
