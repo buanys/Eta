@@ -291,4 +291,5 @@
     <string name="photo_picker_fallback_title">系統相片選擇器異常</string>
     <string name="photo_picker_fallback_summary">無法從系統相片選擇器讀取該圖片（常見於系統垃圾清理破壞了媒體快取）。可改用備用文件選擇器選圖，或直接在系統相簿點選「分享 → Eta」傳送。</string>
     <string name="photo_picker_fallback_action">改用備用選擇器</string>
+    <string name="ui_update_badge_new_version">發現新版本 v%1$s</string>
 </resources>

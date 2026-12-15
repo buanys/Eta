@@ -38,6 +38,8 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
+import io.github.mangi.eta.data.update.AppUpdateManager
+import io.github.mangi.eta.data.update.ManualUpdateCheckResult
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
@@ -126,28 +128,38 @@ private fun SettingsPageContent(
     val openUrl: (String) -> Unit = { url ->
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
-    var checkingUpdate by remember { mutableStateOf(false) }
+    AppUpdateManager.init(context)
+    val updateBadgeState by AppUpdateManager.stateFlow.collectAsStateWithLifecycle()
+    val checkingUpdate = updateBadgeState.isChecking
     var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     var retainedUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     if (availableUpdate != null) retainedUpdate = availableUpdate
     val checkForUpdate: () -> Unit = {
-        if (!checkingUpdate) {
-            checkingUpdate = true
+        val cachedRelease = updateBadgeState.availableRelease
+        if (cachedRelease != null && AppUpdateChecker.isNewer(
+                release = cachedRelease,
+                currentVersionName = appVersionName,
+                currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            )
+        ) {
+            availableUpdate = cachedRelease
+        } else if (!checkingUpdate) {
             coroutineScope.launch {
-                val release = runCatching {
-                    withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() }
-                }.getOrNull()
-                checkingUpdate = false
-                when {
-                    release == null -> Toast.makeText(
-                        context.applicationContext,
-                        context.getString(R.string.ui_update_check_failed),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    AppUpdateChecker.isNewer(release.version, appVersionName) -> availableUpdate = release
-                    else -> Toast.makeText(
+                when (
+                    val result = AppUpdateManager.checkManually(
+                        currentVersionName = appVersionName,
+                        currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                    )
+                ) {
+                    is ManualUpdateCheckResult.Available -> availableUpdate = result.release
+                    ManualUpdateCheckResult.UpToDate -> Toast.makeText(
                         context.applicationContext,
                         context.getString(R.string.ui_update_already_latest),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    ManualUpdateCheckResult.Failed -> Toast.makeText(
+                        context.applicationContext,
+                        context.getString(R.string.ui_update_check_failed),
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -805,10 +817,11 @@ private fun SettingsPageContent(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_about_update_title),
-                    summary = if (checkingUpdate) {
-                        stringResource(R.string.ui_about_update_checking)
-                    } else {
-                        null
+                    summary = when {
+                        checkingUpdate -> stringResource(R.string.ui_about_update_checking)
+                        updateBadgeState.availableRelease != null ->
+                            stringResource(R.string.ui_update_badge_new_version, updateBadgeState.availableRelease!!.version)
+                        else -> null
                     },
                     enabled = !checkingUpdate,
                     onClick = checkForUpdate,

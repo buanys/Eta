@@ -61,7 +61,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.EtaApp
+import io.github.mangi.eta.data.update.AppUpdateManager
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
@@ -218,6 +220,14 @@ fun AgentAppRoot(
     }
     LaunchedEffect(Unit) {
         unreadCrash = withContext(Dispatchers.IO) { CrashReportStore.peekUnreadCrash(context) }
+    }
+    LaunchedEffect(context) {
+        AppUpdateManager.init(context)
+        kotlinx.coroutines.delay(2_500L)
+        AppUpdateManager.checkSilentlyIfDue(
+            currentVersionName = BuildConfig.VERSION_NAME,
+            currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+        )
     }
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     val detailNavigator = remember(settingsDetailStack) { AgentNavigator(settingsDetailStack) }

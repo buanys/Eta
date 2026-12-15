@@ -1,0 +1,11 @@
+{
+  "version": "4.0.1",
+  "versionCode": 2026121301,
+  "publishedAt": "2026-12-15",
+  "changelog": "当前版本 4.0.1（移植 flat v4.2.0–v4.5.0 功能后保持版本号不变，后续发版再更新本清单）。",
+  "quarkUrl": "",
+  "quarkPasscode": "",
+  "baiduUrl": "",
+  "baiduPasscode": "",
+  "homepage": "https://github.com/buanys/Eta/releases"
+}

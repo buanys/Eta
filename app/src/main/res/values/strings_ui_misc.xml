@@ -301,4 +301,5 @@
     <string name="photo_picker_fallback_title">System Photo Picker Unavailable</string>
     <string name="photo_picker_fallback_summary">Failed to read the image from the system Photo Picker (often caused by system cache cleanup). Use the fallback document picker instead, or share directly from your Gallery to Eta.</string>
     <string name="photo_picker_fallback_action">Use Fallback Picker</string>
+    <string name="ui_update_badge_new_version">New version v%1$s available</string>
 </resources>

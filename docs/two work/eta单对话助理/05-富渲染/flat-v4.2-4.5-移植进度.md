@@ -11,7 +11,7 @@
 | 1 | `image_search` 搜图 + 配套富格式（eta-gallery 叠卡、eta-ui 直跳、裸链、网络图防盗链/Cookie/fallback） | ⬜ | |
 | 2 | 崩溃报告（CrashReportStore / CrashReportActivity / 免 Root 日志路径） | 🚧 | 已移植并编译通过（2026-12-15），含 EtaApp 安装、日志面包屑、resume 弹窗；待真机验证 |
 | 3 | 外链安全确认（ExternalLinkPolicy / SafeUriHandlerHost） | 🚧 | 已移植并编译通过（2026-12-15 `:app:compileDebugKotlin`），待真机验证 |
-| 4 | update.json 多镜像更新 + 静默检查更新（改用自己的源） | ⬜ | |
+| 4 | update.json 多镜像更新 + 静默检查更新（改用自己的源） | 🚧 | 已移植并编译通过；源改为 buanys/Eta，新增根目录 update.json，静默检查接入 AgentAppRoot 与设置页；待真机验证 |
 | 6 | Photo Picker 失败降级补强（合并本地 MediaStore 回查） | 🚧 | 已合并 flat 降级/缓存兜底/编码兜底并保留本地 MediaStore 回查，编译通过；待真机验证 |
 | 7 | 崩溃浮窗（`:crash` 独立进程 CrashOverlayService） | 🚧 | 已移植并编译通过；待真机验证 |
 | 8 | 液态玻璃主题（AgentOverlaySurfaceStyle / ChatChromeStyle） | ⬜ | |
