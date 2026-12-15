@@ -190,7 +190,7 @@
   <string name="appearance_blur_style_gaussian_summary">Fade top bar gently while keeping glass buttons</string>
   <string name="appearance_blur_style_progressive_summary">Increase blur progressively toward the top</string>
   <string name="appearance_density_scale">Interface Scale</string>
-  <string name="appearance_density_scale_summary">Global display scale (80% - 110%)</string>
+  <string name="appearance_density_scale_summary">Global display scale (75% - 120%)</string>
   <string name="appearance_swipe_dismiss">Swipe Back Gesture</string>
   <string name="appearance_swipe_dismiss_summary">Swipe sideways anywhere to go back</string>
   <string name="appearance_predictive_back">Predictive Back Gesture</string>

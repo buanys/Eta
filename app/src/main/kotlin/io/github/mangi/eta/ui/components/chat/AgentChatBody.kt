@@ -84,7 +84,10 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
 import io.github.mangi.eta.agent.question.FormattedUserQuestionReply
 import io.github.mangi.eta.agent.question.UserQuestionPromptSpec
+import io.github.mangi.eta.data.model.AppearanceSettings
+import io.github.mangi.eta.data.model.EmptyStateSuggestionMode
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.data.repository.ConversationBranchBoundary
 import io.github.mangi.eta.ui.state.AgentConversationRevisionReducer
 import io.github.mangi.eta.ui.layout.MaxChatContentWidth
@@ -1321,28 +1324,29 @@ private fun EmptyChatState(
 ) {
     val character = LocalRoleplayChat.current
     val isCharacterConversation = character != null
-    val suggestions = listOf(
+    val appearance = LocalAppearanceSettings.current
+    val zhUi = remember { java.util.Locale.getDefault().language == "zh" }
+    val entries = remember(
+        appearance.emptyStateSuggestionMode,
+        appearance.customQuickPrompts,
+        zhUi,
+    ) {
+        EmptyStateSuggestionCatalog.resolveForDisplay(
+            appearance = appearance,
+            hasScreenAccess = false,
+            recentCrashTimestampMs = null,
+            nowMs = System.currentTimeMillis(),
+            batchSeed = (System.currentTimeMillis() / 60_000L).toInt(),
+            zhUi = zhUi,
+        )
+    }
+    val suggestions = entries.map { entry ->
         SuggestionItem(
-            title = stringResource(R.string.ui_analyze_current_screen_ebf08f),
-            icon = MiuixIcons.Symbol.Scan,
-            prompt = stringResource(R.string.suggestion_analyze_screen_prompt),
-        ),
-        SuggestionItem(
-            title = stringResource(R.string.ui_open_wechat_6b2c28),
-            icon = MiuixIcons.Symbol.Rocket,
-            prompt = stringResource(R.string.suggestion_open_wechat_prompt),
-        ),
-        SuggestionItem(
-            title = stringResource(R.string.ui_browse_the_web_da7afb),
-            icon = MiuixIcons.Symbol.GlobalVpn,
-            prompt = stringResource(R.string.suggestion_browse_web_prompt),
-        ),
-        SuggestionItem(
-            title = stringResource(R.string.ui_check_memory_pressure_2d9600),
-            icon = MiuixIcons.Symbol.Computer,
-            prompt = stringResource(R.string.suggestion_memory_pressure_prompt),
-        ),
-    )
+            title = entry.title,
+            icon = entry.icon,
+            prompt = entry.prompt,
+        )
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -1366,6 +1370,7 @@ private fun EmptyChatState(
                     .padding(bottom = if (isCompactHeight) 0.dp else 56.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                if (!appearance.hideEmptyStateGreeting || character != null) {
                 if (character != null) {
                     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
                     CharacterAvatar(
@@ -1407,9 +1412,10 @@ private fun EmptyChatState(
                         color = MiuixTheme.colorScheme.onSurface,
                     )
                 }
+                }
 
                 AnimatedVisibility(
-                    visible = showSuggestions && !isCharacterConversation,
+                    visible = showSuggestions && !isCharacterConversation && suggestions.isNotEmpty(),
                     enter = fadeIn(
                         animationSpec = tween(durationMillis = 220)
                     ) + slideInVertically(

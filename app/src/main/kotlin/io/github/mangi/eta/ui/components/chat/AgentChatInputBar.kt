@@ -52,6 +52,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -77,6 +78,14 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -112,8 +121,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.data.model.ChatChromeStyle
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
+import io.github.mangi.eta.agent.overlay.ui.rememberAgentOverlaySurfaceStyle
+import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
@@ -254,6 +266,22 @@ internal fun AgentChatInputBar(
     val canSend = textFieldState.text.isNotBlank() ||
         pendingImages.isNotEmpty() ||
         pendingFileReferences.isNotEmpty()
+    val appearance = LocalAppearanceSettings.current
+    val enterToSend = appearance.enterToSendEnabled
+    val isLiquidGlass = appearance.chatChromeStyle == ChatChromeStyle.LIQUID_GLASS
+    val overlaySurfaceStyle = rememberAgentOverlaySurfaceStyle()
+    val submitDraftFromKeyboard: () -> Unit = {
+        if (canSend && !isCompacting) {
+            dictation.cancel()
+            val submittedText = textFieldState.text.toString()
+            textFieldState.clearText()
+            if (isStreaming) {
+                onInterruptAndSubmit(submittedText)
+            } else {
+                onSubmit(submittedText)
+            }
+        }
+    }
 
     /** 思考强度面板是否浮在输入框上方。只浮一层，输入框本身不动。 */
     var thinkingSliderOpen by remember { mutableStateOf(false) }
@@ -449,6 +477,17 @@ internal fun AgentChatInputBar(
                             ),
                     )
                     .then(
+                        if (isLiquidGlass) {
+                            Modifier.border(
+                                width = overlaySurfaceStyle.capsuleBorderWidth,
+                                brush = overlaySurfaceStyle.capsuleBorderBrush,
+                                shape = inputShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
                         if (isHoldingSpeech && glassBackdrop != null && isRuntimeShaderSupported()) {
                             Modifier.border(inputBorderWidth, inputBorderColor, inputShape)
                         } else {
@@ -513,8 +552,29 @@ internal fun AgentChatInputBar(
                         state = textFieldState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(focusRequester),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            .focusRequester(focusRequester)
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (enterToSend &&
+                                    keyEvent.type == KeyEventType.KeyDown &&
+                                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                    !keyEvent.isShiftPressed &&
+                                    !keyEvent.isCtrlPressed &&
+                                    !keyEvent.isAltPressed
+                                ) {
+                                    submitDraftFromKeyboard()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = if (enterToSend) ImeAction.Send else ImeAction.Default,
+                        ),
+                        onKeyboardAction = if (enterToSend) {
+                            KeyboardActionHandler { submitDraftFromKeyboard() }
+                        } else {
+                            null
+                        },
                         textStyle = inputTextStyle.copy(color = MiuixTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
                         lineLimits = TextFieldLineLimits.MultiLine(

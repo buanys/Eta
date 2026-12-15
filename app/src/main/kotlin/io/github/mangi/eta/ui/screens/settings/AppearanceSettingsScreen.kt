@@ -55,6 +55,8 @@ import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
+import io.github.mangi.eta.data.model.ChatChromeStyle
+import io.github.mangi.eta.data.model.EmptyStateSuggestionMode
 import io.github.mangi.eta.data.model.MAX_APPEARANCE_DENSITY_SCALE
 import io.github.mangi.eta.data.model.MIN_APPEARANCE_DENSITY_SCALE
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
@@ -86,7 +88,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val MIN_DENSITY_PERCENT = (MIN_APPEARANCE_DENSITY_SCALE * 100f)
 private const val MAX_DENSITY_PERCENT = (MAX_APPEARANCE_DENSITY_SCALE * 100f)
-private val DENSITY_KEY_POINTS = listOf(80f, 90f, 100f, 110f)
+private val DENSITY_KEY_POINTS = listOf(75f, 85f, 95f, 100f, 110f, 120f)
 private val DEFAULT_ILLUSTRATION_GRADIENT = listOf(Color(0xFF406EFF), Color(0xFF55B9FA))
 private val PREVIEW_WIDE_MIN_WIDTH = 560.dp
 
@@ -321,6 +323,69 @@ internal fun AppearanceSettingsScreen(
                     summary = stringResource(R.string.app_icon_entry_summary),
                     onClick = onOpenAppIconSettings,
                 )
+                SwitchPreference(
+                    title = stringResource(R.string.appearance_liquid_glass_chrome),
+                    summary = stringResource(R.string.appearance_liquid_glass_chrome_summary),
+                    checked = appearance.chatChromeStyle == ChatChromeStyle.LIQUID_GLASS,
+                    onCheckedChange = { enabled ->
+                        update { current ->
+                            current.copy(
+                                chatChromeStyle = if (enabled) ChatChromeStyle.LIQUID_GLASS else ChatChromeStyle.FLAT_MINIMAL,
+                            )
+                        }
+                    },
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.appearance_enter_to_send),
+                    summary = stringResource(R.string.appearance_enter_to_send_summary),
+                    checked = appearance.enterToSendEnabled,
+                    onCheckedChange = { enabled -> update { current -> current.copy(enterToSendEnabled = enabled) } },
+                )
+                SwitchPreference(
+                    title = stringResource(R.string.appearance_show_message_timestamp),
+                    summary = stringResource(R.string.appearance_show_message_timestamp_summary),
+                    checked = appearance.showMessageTimestamp,
+                    onCheckedChange = { enabled -> update { current -> current.copy(showMessageTimestamp = enabled) } },
+                )
+            }
+        }
+
+        item(key = "appearance_empty_suggestions") {
+            SmallTitle(text = stringResource(R.string.appearance_group_empty_suggestions))
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                val backdrop = currentGlassOverlayBackdrop()
+                val suggestionModes = EmptyStateSuggestionMode.entries
+                val suggestionModeLabels = listOf(
+                    stringResource(R.string.appearance_empty_suggestions_smart),
+                    stringResource(R.string.appearance_empty_suggestions_custom),
+                    stringResource(R.string.appearance_empty_suggestions_hidden),
+                )
+                GlassDropdownPreference(
+                    title = stringResource(R.string.appearance_empty_suggestions_mode),
+                    summary = stringResource(R.string.appearance_empty_suggestions_mode_summary),
+                    items = suggestionModeLabels,
+                    selectedIndex = appearance.emptyStateSuggestionMode.ordinal,
+                    backdrop = backdrop,
+                    onSelectedIndexChange = { idx ->
+                        suggestionModes.getOrNull(idx)?.let { mode ->
+                            update { current -> current.copy(emptyStateSuggestionMode = mode) }
+                        }
+                    },
+                )
+                if (appearance.emptyStateSuggestionMode == EmptyStateSuggestionMode.HIDDEN) {
+                    SwitchPreference(
+                        title = stringResource(R.string.appearance_hide_empty_greeting),
+                        summary = stringResource(R.string.appearance_hide_empty_greeting_summary),
+                        checked = appearance.hideEmptyStateGreeting,
+                        onCheckedChange = { enabled ->
+                            update { current -> current.copy(hideEmptyStateGreeting = enabled) }
+                        },
+                    )
+                }
             }
         }
 

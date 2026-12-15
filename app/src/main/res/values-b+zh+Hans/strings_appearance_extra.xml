@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="appearance_liquid_glass_chrome">主页液态玻璃</string>
+  <string name="appearance_liquid_glass_chrome_summary">为聊天顶栏、标题胶囊与输入栏启用实时液态玻璃折射（略微增加 GPU 开销）</string>
+  <string name="appearance_show_message_timestamp">显示消息时间</string>
+  <string name="appearance_show_message_timestamp_summary">在聊天消息上显示发送或回复时间</string>
+  <string name="appearance_enter_to_send">回车键发送消息</string>
+  <string name="appearance_enter_to_send_summary">开启后按键盘回车键直接发送，外接键盘可用 Shift+Enter 换行</string>
+  <string name="appearance_group_empty_suggestions">开屏对话建议</string>
+  <string name="appearance_empty_suggestions_mode">建议展示模式</string>
+  <string name="appearance_empty_suggestions_mode_summary">定制空白新会话页面的快捷入口与留白风格</string>
+  <string name="appearance_empty_suggestions_smart">智能轮换</string>
+  <string name="appearance_empty_suggestions_custom">自定义快捷指令</string>
+  <string name="appearance_empty_suggestions_hidden">极简留白（隐藏）</string>
+  <string name="appearance_hide_empty_greeting">同时隐藏问候标题</string>
+  <string name="appearance_hide_empty_greeting_summary">开启后新会话不显示「有什么可以帮你？」，完整保留壁纸视野</string>
+</resources>

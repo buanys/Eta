@@ -190,7 +190,7 @@
   <string name="appearance_blur_style_gaussian_summary">頂部列使用漸隱過渡，保留按鈕玻璃模糊</string>
   <string name="appearance_blur_style_progressive_summary">頂部漸強模糊，自然過渡至正文</string>
   <string name="appearance_density_scale">介面縮放</string>
-  <string name="appearance_density_scale_summary">全域顯示比例（80% - 110%）</string>
+  <string name="appearance_density_scale_summary">全域顯示比例（75% - 120%）</string>
   <string name="appearance_swipe_dismiss">橫移返回手勢</string>
   <string name="appearance_swipe_dismiss_summary">任意位置右滑返回上一頁</string>
   <string name="appearance_predictive_back">預測性返回手勢</string>

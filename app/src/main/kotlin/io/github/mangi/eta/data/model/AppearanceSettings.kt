@@ -3,8 +3,8 @@ package io.github.mangi.eta.data.model
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
-const val MIN_APPEARANCE_DENSITY_SCALE = 0.8f
-const val MAX_APPEARANCE_DENSITY_SCALE = 1.1f
+const val MIN_APPEARANCE_DENSITY_SCALE = 0.75f
+const val MAX_APPEARANCE_DENSITY_SCALE = 1.20f
 const val DEFAULT_APPEARANCE_DENSITY_SCALE = 1f
 
 fun normalizeAppearanceDensityScale(value: Float): Float {
@@ -25,6 +25,13 @@ data class AppearanceSettings(
     val predictiveBackEnabled: Boolean = true,
     val densityScale: Float = DEFAULT_APPEARANCE_DENSITY_SCALE,
     val appIconId: String = "default",
+    val chatChromeStyle: ChatChromeStyle = ChatChromeStyle.FLAT_MINIMAL,
+    val enterToSendEnabled: Boolean = false,
+    val showMessageTimestamp: Boolean = false,
+    val emptyStateSuggestionMode: EmptyStateSuggestionMode = EmptyStateSuggestionMode.SMART,
+    val hideEmptyStateGreeting: Boolean = false,
+    val customQuickPrompts: List<CustomQuickPrompt> = emptyList(),
+    val dailyTokenBudget: Long = 0L,
 )
 
 @Serializable
@@ -75,3 +82,34 @@ enum class AppearanceAccentColor(val persistedValue: String) {
             entries.firstOrNull { it.persistedValue == value } ?: SYSTEM
     }
 }
+
+@Serializable
+enum class ChatChromeStyle(val persistedValue: String) {
+    FLAT_MINIMAL("flat_minimal"),
+    LIQUID_GLASS("liquid_glass");
+
+    companion object {
+        fun fromPersistedValue(value: String?): ChatChromeStyle =
+            entries.firstOrNull { it.persistedValue == value } ?: FLAT_MINIMAL
+    }
+}
+
+@Serializable
+enum class EmptyStateSuggestionMode(val persistedValue: String) {
+    SMART("smart"),
+    CUSTOM("custom"),
+    HIDDEN("hidden");
+
+    companion object {
+        fun fromPersistedValue(value: String?): EmptyStateSuggestionMode =
+            entries.firstOrNull { it.persistedValue == value } ?: SMART
+    }
+}
+
+@Serializable
+data class CustomQuickPrompt(
+    val id: String,
+    val title: String,
+    val prompt: String,
+    val sendImmediately: Boolean = false,
+)

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="appearance_liquid_glass_chrome">主頁液態玻璃</string>
+  <string name="appearance_liquid_glass_chrome_summary">為聊天頂欄、標題膠囊與輸入欄啟用即時液態玻璃折射（略微增加 GPU 開銷）</string>
+  <string name="appearance_show_message_timestamp">顯示訊息時間</string>
+  <string name="appearance_show_message_timestamp_summary">在聊天訊息上顯示傳送或回覆時間</string>
+  <string name="appearance_enter_to_send">Enter 鍵傳送訊息</string>
+  <string name="appearance_enter_to_send_summary">開啟後按鍵盤 Enter 鍵直接傳送，外接鍵盤可用 Shift+Enter 換行</string>
+  <string name="appearance_group_empty_suggestions">開屏對話建議</string>
+  <string name="appearance_empty_suggestions_mode">建議顯示模式</string>
+  <string name="appearance_empty_suggestions_mode_summary">自訂空白新會話頁面的快捷入口與留白風格</string>
+  <string name="appearance_empty_suggestions_smart">智慧輪換</string>
+  <string name="appearance_empty_suggestions_custom">自訂快捷指令</string>
+  <string name="appearance_empty_suggestions_hidden">極簡留白（隱藏）</string>
+  <string name="appearance_hide_empty_greeting">同時隱藏問候標題</string>
+  <string name="appearance_hide_empty_greeting_summary">開啟後新會話不顯示「有什麼可以幫你？」，完整保留桌布視野</string>
+</resources>

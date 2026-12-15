@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="appearance_liquid_glass_chrome">Liquid glass chrome</string>
+  <string name="appearance_liquid_glass_chrome_summary">Enable real-time refractive glass for chat top bar, title pill, and input bar (uses slightly more GPU)</string>
+  <string name="appearance_show_message_timestamp">Show message time</string>
+  <string name="appearance_show_message_timestamp_summary">Display send or reply time on chat messages</string>
+  <string name="appearance_enter_to_send">Enter to send</string>
+  <string name="appearance_enter_to_send_summary">Press Enter to send immediately (hardware keyboard uses Shift+Enter for newline)</string>
+  <string name="appearance_group_empty_suggestions">Empty Screen Suggestions</string>
+  <string name="appearance_empty_suggestions_mode">Suggestion mode</string>
+  <string name="appearance_empty_suggestions_mode_summary">Customize quick prompts on a new chat screen</string>
+  <string name="appearance_empty_suggestions_smart">Smart rotation</string>
+  <string name="appearance_empty_suggestions_custom">Custom shortcuts</string>
+  <string name="appearance_empty_suggestions_hidden">Minimal blank (hidden)</string>
+  <string name="appearance_hide_empty_greeting">Hide greeting title too</string>
+  <string name="appearance_hide_empty_greeting_summary">Leave a clean full-screen canvas for your wallpaper</string>
+</resources>
