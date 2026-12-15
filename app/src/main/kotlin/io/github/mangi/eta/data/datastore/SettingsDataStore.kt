@@ -9,12 +9,16 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
+import io.github.mangi.eta.data.model.ChatChromeStyle
+import io.github.mangi.eta.data.model.CustomQuickPrompt
+import io.github.mangi.eta.data.model.EmptyStateSuggestionMode
 import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
 import io.github.mangi.eta.data.model.DEFAULT_APPEARANCE_DENSITY_SCALE
@@ -24,6 +28,8 @@ import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.WebToolsSettings
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import io.github.mangi.eta.data.model.Settings
 import java.io.IOException
@@ -181,6 +187,19 @@ internal object SettingsDataStore {
         booleanPreferencesKey("appearance_predictive_back_enabled")
     private val APPEARANCE_DENSITY_SCALE =
         floatPreferencesKey("appearance_density_scale")
+    private val APPEARANCE_APP_ICON_ID = stringPreferencesKey("appearance_app_icon_id")
+    private val APPEARANCE_CHAT_CHROME_STYLE = stringPreferencesKey("appearance_chat_chrome_style")
+    private val APPEARANCE_ENTER_TO_SEND = booleanPreferencesKey("appearance_enter_to_send")
+    private val APPEARANCE_SHOW_MESSAGE_TIMESTAMP = booleanPreferencesKey("appearance_show_message_timestamp")
+    private val APPEARANCE_EMPTY_SUGGESTION_MODE = stringPreferencesKey("appearance_empty_suggestion_mode")
+    private val APPEARANCE_HIDE_EMPTY_GREETING = booleanPreferencesKey("appearance_hide_empty_greeting")
+    private val APPEARANCE_CUSTOM_QUICK_PROMPTS = stringPreferencesKey("appearance_custom_quick_prompts")
+    private val APPEARANCE_DAILY_TOKEN_BUDGET = longPreferencesKey("appearance_daily_token_budget")
+    private val appearanceQuickPromptsJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        coerceInputValues = true
+    }
     private const val SELECTED_MODEL_BY_PROVIDER_PREFIX = "selected_model_id_by_provider."
 
     private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = STORE_NAME)
@@ -383,6 +402,25 @@ internal object SettingsDataStore {
             densityScale = normalizeAppearanceDensityScale(
                 this[APPEARANCE_DENSITY_SCALE] ?: DEFAULT_APPEARANCE_DENSITY_SCALE,
             ),
+            appIconId = this[APPEARANCE_APP_ICON_ID] ?: "default",
+            chatChromeStyle = ChatChromeStyle.fromPersistedValue(this[APPEARANCE_CHAT_CHROME_STYLE]),
+            enterToSendEnabled = this[APPEARANCE_ENTER_TO_SEND] ?: false,
+            showMessageTimestamp = this[APPEARANCE_SHOW_MESSAGE_TIMESTAMP] ?: false,
+            emptyStateSuggestionMode = EmptyStateSuggestionMode.fromPersistedValue(
+                this[APPEARANCE_EMPTY_SUGGESTION_MODE],
+            ),
+            hideEmptyStateGreeting = this[APPEARANCE_HIDE_EMPTY_GREETING] ?: false,
+            customQuickPrompts = this[APPEARANCE_CUSTOM_QUICK_PROMPTS]
+                ?.let { raw ->
+                    runCatching {
+                        appearanceQuickPromptsJson.decodeFromString(
+                            ListSerializer(CustomQuickPrompt.serializer()),
+                            raw,
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                .orEmpty(),
+            dailyTokenBudget = this[APPEARANCE_DAILY_TOKEN_BUDGET] ?: 0L,
         ),
     )
 
@@ -396,5 +434,16 @@ internal object SettingsDataStore {
         this[APPEARANCE_SWIPE_DISMISS_ENABLED] = settings.swipeDismissEnabled
         this[APPEARANCE_PREDICTIVE_BACK_ENABLED] = settings.predictiveBackEnabled
         this[APPEARANCE_DENSITY_SCALE] = normalizeAppearanceDensityScale(settings.densityScale)
+        this[APPEARANCE_APP_ICON_ID] = settings.appIconId
+        this[APPEARANCE_CHAT_CHROME_STYLE] = settings.chatChromeStyle.persistedValue
+        this[APPEARANCE_ENTER_TO_SEND] = settings.enterToSendEnabled
+        this[APPEARANCE_SHOW_MESSAGE_TIMESTAMP] = settings.showMessageTimestamp
+        this[APPEARANCE_EMPTY_SUGGESTION_MODE] = settings.emptyStateSuggestionMode.persistedValue
+        this[APPEARANCE_HIDE_EMPTY_GREETING] = settings.hideEmptyStateGreeting
+        this[APPEARANCE_CUSTOM_QUICK_PROMPTS] = appearanceQuickPromptsJson.encodeToString(
+            ListSerializer(CustomQuickPrompt.serializer()),
+            settings.customQuickPrompts,
+        )
+        this[APPEARANCE_DAILY_TOKEN_BUDGET] = settings.dailyTokenBudget
     }
 }
