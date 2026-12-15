@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
+import io.github.mangi.eta.agent.question.UserQuestionToolExecutor
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
@@ -400,6 +402,21 @@ internal class AgentLoop(
                 }
                 publishTranscript()
                 appendToolImages(round, outcomes)
+                val awaitingQuestion = outcomes.firstOrNull { outcome ->
+                    outcome.call.name == AgentUserQuestionToolCatalog.TOOL_NAME &&
+                        !outcome.result.command.isNullOrBlank()
+                }
+                if (awaitingQuestion != null) {
+                    if (purpose.allowsTools) context.compact(final = true)
+                    val summary = assistantMessage.textContent.trim().ifBlank {
+                        UserQuestionToolExecutor.awaitingSelectionFallbackText(awaitingQuestion.result.command!!)
+                    }
+                    onEvent(AgentEvent.RunFinished(round = round, contentChars = summary.length))
+                    return Result(
+                        content = summary,
+                        reasoningContent = reasoningSnapshot(),
+                    )
+                }
 
                 if (repeatToolBreakerEnabled) {
                     val signature = toolBatchSignature(toolCalls)

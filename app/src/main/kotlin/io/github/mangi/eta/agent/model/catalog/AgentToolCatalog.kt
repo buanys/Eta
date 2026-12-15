@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model.catalog
 
 import io.github.mangi.eta.agent.plugin.tool.AgentPluginToolCatalog
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
 import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
@@ -26,6 +27,7 @@ internal object AgentToolCatalog {
         capabilities.project(JSONArray().also { tools ->
             AgentContextAppToolCatalog.appendTo(tools)
             AgentTaskListToolCatalog.appendTo(tools)
+            AgentUserQuestionToolCatalog.appendTo(tools)
             AgentGestureToolCatalog.appendTo(tools)
             AgentTextSystemToolCatalog.appendTo(tools)
             AgentDeviceToolCatalog.appendTo(

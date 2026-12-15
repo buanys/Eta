@@ -81,6 +81,9 @@ import androidx.compose.ui.util.fastCoerceIn
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
+import io.github.mangi.eta.agent.question.FormattedUserQuestionReply
+import io.github.mangi.eta.agent.question.UserQuestionPromptSpec
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.ConversationBranchBoundary
 import io.github.mangi.eta.ui.state.AgentConversationRevisionReducer
@@ -265,6 +268,22 @@ internal fun AgentChatBody(
         }
     }
 
+    val lastUserMessageIndex = remember(visibleMessages) {
+        visibleMessages.indexOfLast { it is UserMessageUi }
+    }
+    val answeredQuestionMessageIds = remember(visibleMessages, lastUserMessageIndex) {
+        if (lastUserMessageIndex <= 0) {
+            emptySet()
+        } else {
+            visibleMessages.subList(0, lastUserMessageIndex)
+                .asSequence()
+                .filterIsInstance<ToolActivityMessageUi>()
+                .filter { it.toolName == AgentUserQuestionToolCatalog.TOOL_NAME }
+                .map { it.id }
+                .toSet()
+        }
+    }
+
     SpeechPlaybackHost {
         SpeechAutoReadAloud(messages = messages, isStreaming = isStreaming)
         AgentChatScaffold(
@@ -324,6 +343,12 @@ internal fun AgentChatBody(
             onRegenerateMessage = onRegenerateMessage,
             onBranchMessage = onBranchMessage,
             onSelectReplyCandidate = onSelectReplyCandidate,
+            onSubmitUserQuestionReply = { _, reply ->
+                sentFromKeyboard = true
+                keepBottomAnchored = true
+                onSubmit(reply.messageToAgent)
+            },
+            answeredQuestionMessageIds = answeredQuestionMessageIds,
             onSuggestionClick = onSuggestionClick,
             onRunTraceClick = onRunTraceClick,
             onOpenBrowser = onOpenBrowser,
@@ -387,6 +412,8 @@ private fun AgentChatScaffold(
     onRegenerateMessage: (String) -> Unit,
     onBranchMessage: (String) -> Unit,
     onSelectReplyCandidate: (String, Int) -> Unit,
+    onSubmitUserQuestionReply: (UserQuestionPromptSpec, FormattedUserQuestionReply) -> Unit,
+    answeredQuestionMessageIds: Set<String>,
     onSuggestionClick: (String) -> Unit,
     onRunTraceClick: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -489,6 +516,8 @@ private fun AgentChatScaffold(
                     onRegenerateMessage = onRegenerateMessage,
                     onBranchMessage = onBranchMessage,
                     onSelectReplyCandidate = onSelectReplyCandidate,
+                    onSubmitUserQuestionReply = onSubmitUserQuestionReply,
+                    answeredQuestionMessageIds = answeredQuestionMessageIds,
                     onEditGeneratedImage = onAttachImage,
                     messageActionsEnabled = !isStreaming && !isCompacting && messageEdit == null,
                     editTargetMessageId = messageEdit?.targetMessageId,
@@ -524,6 +553,8 @@ internal fun AgentConversationMessages(
     onRegenerateMessage: (String) -> Unit = {},
     onBranchMessage: (String) -> Unit = {},
     onSelectReplyCandidate: (String, Int) -> Unit = { _, _ -> },
+    onSubmitUserQuestionReply: ((UserQuestionPromptSpec, FormattedUserQuestionReply) -> Unit)? = null,
+    answeredQuestionMessageIds: Set<String> = emptySet(),
     onEditGeneratedImage: ((String) -> Unit)? = null,
     messageActionsEnabled: Boolean = false,
     editTargetMessageId: String? = null,
@@ -883,6 +914,8 @@ internal fun AgentConversationMessages(
                                 onDeleteMessage = onDeleteMessage,
                                 onRegenerateMessage = onRegenerateMessage,
                                 onSelectReplyCandidate = onSelectReplyCandidate,
+                                onSubmitUserQuestionReply = if (!assistantOverlay) onSubmitUserQuestionReply else null,
+                                answeredQuestionMessageIds = answeredQuestionMessageIds,
                                 onEditGeneratedImage = if (!assistantOverlay) onEditGeneratedImage else null,
                                 modifier = itemModifier,
                             )
@@ -1080,7 +1113,9 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
+        (this is ToolActivityMessageUi &&
+            toolName != ImageGenToolCatalog.TOOL_NAME &&
+            toolName != AgentUserQuestionToolCatalog.TOOL_NAME)
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条终态结果（Agent 正文或停止/报错等系统结果提示）

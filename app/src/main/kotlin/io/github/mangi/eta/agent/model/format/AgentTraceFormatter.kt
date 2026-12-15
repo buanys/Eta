@@ -4,6 +4,8 @@ import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
+import io.github.mangi.eta.agent.question.UserQuestionPromptSpec
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.core.AppStrings
@@ -119,6 +121,7 @@ internal class AgentTraceFormatter {
             "open_system_panel" -> AppStrings.get(R.string.trace_arg_open_system_panel, "打开系统面板")
             "read_image" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
+            AgentUserQuestionToolCatalog.TOOL_NAME -> summarizeUserQuestionArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
@@ -458,6 +461,7 @@ internal class AgentTraceFormatter {
                     AppStrings.get(R.string.trace_res_image_gen_done, "图片生成完成")
                 }
             }
+            AgentUserQuestionToolCatalog.TOOL_NAME -> json?.let(::summarizeUserQuestionResult) ?: done
             AgentSubagentToolCatalog.TOOL_NAME -> json?.let(::summarizeSubagentResult) ?: done
             AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
             AgentConversationToolCatalog.READ_HISTORY ->
@@ -562,6 +566,23 @@ internal class AgentTraceFormatter {
             reason?.let(::add)
             code?.let { add("code=$it") }
         }.joinToString(" · ")
+    }
+
+    private fun summarizeUserQuestionArguments(argumentsJson: String): String {
+        val base = AppStrings.get(R.string.tool_ask_user_question, "询问用户方案")
+        val spec = UserQuestionPromptSpec.fromArgumentsJson(argumentsJson) ?: return base
+        val header = spec.title.takeIf { it.isNotBlank() }
+            ?: spec.questions.firstOrNull()?.question.orEmpty()
+        return if (header.isBlank()) base else "$base · ${sanitizeSummaryValue(header, 40)}"
+    }
+
+    private fun summarizeUserQuestionResult(json: JSONObject): String {
+        val count = json.optInt("question_count", 0)
+        return if (count > 0) {
+            AppStrings.get(R.string.trace_res_awaiting_choice, "等待用户选择（%1\$d 题）", count)
+        } else {
+            AppStrings.get(R.string.trace_res_done, "完成")
+        }
     }
 
     private fun summarizeSubagentArguments(argumentsJson: String): String = runCatching {

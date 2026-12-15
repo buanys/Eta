@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="tool_ask_user_question">询问用户方案</string>
+  <string name="trace_res_awaiting_choice">等待用户选择（%1$d 题）</string>
+  <string name="user_question_dialog_default_title">请选择方案</string>
+  <string name="user_question_multi_select_hint">本题支持多选</string>
+  <string name="user_question_recommended_badge">推荐</string>
+  <string name="user_question_other_label">其他（自己填写）</string>
+  <string name="user_question_other_desc">填写你自己的想法或补充要求</string>
+  <string name="user_question_other_placeholder">请输入你的自定义方案或说明…</string>
+  <string name="user_question_collapse_action">先收起</string>
+  <string name="user_question_submit_action">确认发送 ↵</string>
+  <string name="user_question_continue_action">继续 ↵</string>
+  <string name="user_question_skip_action">跳过</string>
+  <string name="user_question_other_inline_hint">其他（自己填写答案…）</string>
+  <string name="user_question_card_asking_count">询问了 %1$d 个问题</string>
+  <string name="user_question_preparing">正在准备选项…</string>
+  <string name="user_question_card_pending_tap">等待你的选择 · 点击打开下方选项框</string>
+  <string name="user_question_card_submitted">已选择：%1$s</string>
+  <string name="user_question_card_answered_reopen">已作答 · 点击查看或重选</string>
+</resources>

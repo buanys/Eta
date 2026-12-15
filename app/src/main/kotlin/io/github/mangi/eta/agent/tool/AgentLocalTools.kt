@@ -24,6 +24,8 @@ import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.GuiControlCoordinator
 import io.github.mangi.eta.agent.skill.PublicGitHubSkillSource
 import io.github.mangi.eta.agent.skill.SkillIndexService
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
+import io.github.mangi.eta.agent.question.UserQuestionToolExecutor
 import io.github.mangi.eta.agent.skill.SkillLoader
 import io.github.mangi.eta.agent.skill.SkillPackageInstaller
 import io.github.mangi.eta.agent.skill.SkillResourceReader
@@ -330,6 +332,7 @@ internal class AgentLocalTools(
                 in AgentFileToolCatalog.names -> terminalToolResult { terminalController.fileToolResult(effectiveName, args) }
                 in AgentMemoryToolCatalog.names -> textResult(memoryTool(effectiveName, args))
                 AgentTaskListToolCatalog.TOOL_NAME -> TaskListToolExecutor.execute(args)
+                AgentUserQuestionToolCatalog.TOOL_NAME -> UserQuestionToolExecutor.execute(args)
                 "skills_list" -> textResult(skillTools.list(args))
                 "skills_read" -> textResult(skillTools.read(args))
                 "skills_read_resource" -> textResult(skillTools.readResource(args))

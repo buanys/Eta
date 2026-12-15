@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="tool_ask_user_question">Ask user</string>
+  <string name="trace_res_awaiting_choice">Awaiting choice (%1$d)</string>
+  <string name="user_question_dialog_default_title">Choose an approach</string>
+  <string name="user_question_multi_select_hint">Multiple options can be selected</string>
+  <string name="user_question_recommended_badge">Recommended</string>
+  <string name="user_question_other_label">Other (custom input)</string>
+  <string name="user_question_other_desc">Enter your own preference or details</string>
+  <string name="user_question_other_placeholder">Type your custom answer...</string>
+  <string name="user_question_collapse_action">Collapse</string>
+  <string name="user_question_submit_action">Continue ↵</string>
+  <string name="user_question_continue_action">Next ↵</string>
+  <string name="user_question_skip_action">Skip</string>
+  <string name="user_question_other_inline_hint">Other (write your answer)</string>
+  <string name="user_question_card_asking_count">Asking %1$d questions</string>
+  <string name="user_question_preparing">Preparing choices...</string>
+  <string name="user_question_card_pending_tap">Waiting for your input · Tap to open panel</string>
+  <string name="user_question_card_submitted">Selected: %1$s</string>
+  <string name="user_question_card_answered_reopen">Answered · Tap to review</string>
+</resources>
