@@ -15,7 +15,7 @@
 | 6 | Photo Picker 失败降级补强（合并本地 MediaStore 回查） | 🚧 | 已合并 flat 降级/缓存兜底/编码兜底并保留本地 MediaStore 回查，编译通过；待真机验证 |
 | 7 | 崩溃浮窗（`:crash` 独立进程 CrashOverlayService） | 🚧 | 已移植并编译通过；待真机验证 |
 | 8 | 液态玻璃主题（AgentOverlaySurfaceStyle / ChatChromeStyle） | ⬜ | |
-| 10 | `eta-video` 视频播放卡片 | ⬜ | |
+| 10 | `eta-video` 视频播放卡片 | 🚧 | 已移植 EtaVideoCard/解析器/文档块/样式/字符串/测试并编译通过；待单测与真机验证 |
 | 11 | 界面缩放 75–120% + 回车发送（本地已有 80–110% 缩放，做合并） | ⬜ | |
 | 12 | 定时任务 dispatch 修复（advanceScheduleOnDispatch） | 🚧 | 已合入 Dao/Repository/Runner 与 flat 单测，编译通过；待真机验证 |
 | 14 | `ask_user_question` 内联选择卡 | ⬜ | |

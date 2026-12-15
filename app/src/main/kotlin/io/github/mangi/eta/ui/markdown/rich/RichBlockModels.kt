@@ -122,6 +122,19 @@ internal data class TaskStatusSpec(
     val steps: List<TaskStepSpec> = emptyList(),
 )
 
+@Immutable
+@Serializable
+internal data class VideoCardSpec(
+    val url: String,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val posterUrl: String? = null,
+    val durationSeconds: Int? = null,
+    val aspectRatio: Float? = null,
+    val referer: String? = null,
+    val sourceUrl: String? = null,
+)
+
 /**
  * 代码词法高亮色板：后台线程生成 `AnnotatedString` 时直接取用 [forTheme]，
  * 组合期也可通过 [rememberCodeHighlightPalette] 获取完全一致的颜色配置。

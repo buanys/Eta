@@ -28,6 +28,7 @@ internal object RichBlockParser {
         "eta-task", "eta-status",
         "eta-ui", "eta-form",
         "eta-doc", "eta-writing", "eta-document",
+        "eta-video", "video",
         -> true
         else -> false
     }
@@ -41,6 +42,7 @@ internal object RichBlockParser {
         "eta-task", "eta-status" -> "Task"
         "eta-ui", "eta-form" -> "Form"
         "eta-doc", "eta-writing", "eta-document" -> "Document"
+        "eta-video", "video" -> "Video"
         else -> "RichBlock"
     }
 
@@ -280,6 +282,77 @@ internal object RichBlockParser {
         keys.firstNotNullOfOrNull { key ->
             (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.toFloatOrNull()
         }
+
+    private fun JsonObject.intProp(vararg keys: String): Int? =
+        keys.firstNotNullOfOrNull { key ->
+            (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.toFloatOrNull()?.toInt()
+        }
+
+    fun parseVideoCard(rawBody: String): VideoCardSpec? {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return null
+
+        val root = runCatching { json.parseToJsonElement(trimmed) }.getOrNull()
+        if (root is JsonObject) {
+            val rawUrl = root.stringProp("url", "src", "path", "video", "uri") ?: return null
+            val url = sanitizeVideoSource(rawUrl) ?: return null
+            val title = root.stringProp("title", "name", "heading")
+            val subtitle = root.stringProp("subtitle", "description", "desc", "caption")
+            val poster = root.stringProp("posterUrl", "poster_url", "poster", "cover", "thumbnail", "thumb")
+            val duration = root.intProp("durationSeconds", "duration_seconds", "duration")
+                ?.takeIf { it in 1..(24 * 60 * 60) }
+            val ratio = root.floatProp("aspectRatio", "aspect_ratio", "ratio")
+                ?.takeIf { it.isFinite() && it in 0.4f..3.0f }
+            val referer = root.stringProp("referer", "referrer")
+            val sourceUrl = root.stringProp("sourceUrl", "source_url", "pageUrl", "page_url")
+                ?.let { safeLinkUrl(it) }
+            return VideoCardSpec(
+                url = url,
+                title = title,
+                subtitle = subtitle,
+                posterUrl = poster,
+                durationSeconds = duration,
+                aspectRatio = ratio,
+                referer = referer,
+                sourceUrl = sourceUrl,
+            )
+        }
+
+        // 单行容错：直接传入公开视频 URL 或手机本地绝对路径
+        val singleLine = trimmed.lineSequence()
+            .map { it.trim().trim('"', '\'', '<', '>') }
+            .firstOrNull { it.isNotEmpty() }
+            ?: return null
+        val safeUrl = sanitizeVideoSource(singleLine) ?: return null
+        return VideoCardSpec(url = safeUrl)
+    }
+
+    fun isDirectPlayableVideoSource(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase()
+        if (trimmed.startsWith("/") || lower.startsWith("file://") || lower.startsWith("content://")) {
+            return true
+        }
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false
+        }
+        val cleanPath = lower.substringBefore('?').substringBefore('#')
+        return DIRECT_VIDEO_EXTENSIONS.any { cleanPath.endsWith(it) }
+    }
+
+    private fun sanitizeVideoSource(raw: String): String? {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return null
+        val lower = cleaned.lowercase()
+        if (cleaned.startsWith("/")) return cleaned
+        if (lower.startsWith("file://") || lower.startsWith("content://")) return cleaned
+        return safeLinkUrl(cleaned)
+    }
+
+    private val DIRECT_VIDEO_EXTENSIONS = listOf(
+        ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".3gp", ".m3u8", ".mpd",
+    )
 
     fun parseTaskStatus(rawBody: String): TaskStatusSpec? {
         val dto = runCatching { json.decodeFromString<TaskStatusPayloadDto>(rawBody.trim()) }.getOrNull()

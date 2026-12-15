@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="rich_video_play">播放影片</string>
+  <string name="rich_video_pause">暫停播放</string>
+  <string name="rich_video_fullscreen">全螢幕播放</string>
+  <string name="rich_video_mute">靜音</string>
+  <string name="rich_video_unmute">取消靜音</string>
+  <string name="rich_video_open_external">外部開啟</string>
+  <string name="rich_video_retry">重試</string>
+  <string name="rich_video_load_failed">暫時無法直接播放此影片</string>
+  <string name="rich_video_web_only_hint">網頁影片 · 點擊在外部開啟</string>
+</resources>

@@ -8,6 +8,7 @@ import io.github.mangi.eta.ui.markdown.rich.ImageGridSpec
 import io.github.mangi.eta.ui.markdown.rich.InteractiveUiSpec
 import io.github.mangi.eta.ui.markdown.rich.MermaidBlockSpec
 import io.github.mangi.eta.ui.markdown.rich.TaskStatusSpec
+import io.github.mangi.eta.ui.markdown.rich.VideoCardSpec
 import io.ratex.DisplayList
 
 /**
@@ -171,4 +172,9 @@ internal data class MarkdownInteractiveUi(
 internal data class MarkdownDocumentCard(
     override val offset: Int,
     val spec: DocumentBlockSpec,
+) : MarkdownBlock
+
+internal data class MarkdownVideoCard(
+    override val offset: Int,
+    val spec: VideoCardSpec,
 ) : MarkdownBlock
