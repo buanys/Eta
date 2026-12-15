@@ -365,6 +365,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
             database.addColumnIfMissing("provider_models", "api_protocol_override", "TEXT")
             database.addColumnIfMissing("provider_models", "base_url_override", "TEXT")
             database.addColumnIfMissing("provider_models", "max_output_tokens", "INTEGER")
+            database.addColumnIfMissing("provider_models", "max_output_tokens_override", "INTEGER")
             database.addColumnIfMissing("provider_models", "reasoning_field", "TEXT")
 
             // 本地旧 v31/v32：用量与轨迹三张表
