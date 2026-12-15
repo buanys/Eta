@@ -947,12 +947,14 @@ internal class AgentAppState(
                                 UserMessageUi(
                                     id = "user-$runId",
                                     content = taskPrompt,
+                                    createdAt = now,
                                 ) +
                                 AgentMessageUi(
                                     id = "assistant-$runId",
                                     content = "",
                                     isStreaming = true,
                                     renderMarkdown = false,
+                                    createdAt = now,
                                 ),
                         ),
                     )
@@ -1033,12 +1035,14 @@ internal class AgentAppState(
                         id = "user-$runId",
                         content = payload.userText,
                         images = archivedRun.userImagePreviews,
+                        createdAt = System.currentTimeMillis(),
                     ) +
                     AgentMessageUi(
                         id = "assistant-$runId",
                         content = "",
                         isStreaming = true,
                         renderMarkdown = false,
+                        createdAt = System.currentTimeMillis(),
                     ),
             )
         )
@@ -2899,7 +2903,7 @@ internal class AgentAppState(
             if (messages.any { it.id == id }) {
                 messages
             } else {
-                messages + UserMessageUi(id = id, content = text)
+                messages + UserMessageUi(id = id, content = text, createdAt = System.currentTimeMillis())
             }
         }
         refreshConversationSummaries()

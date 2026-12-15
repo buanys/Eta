@@ -238,6 +238,7 @@ internal class AgentRunMessageProjector(
             content = delta,
             isStreaming = true,
             renderMarkdown = false,
+            createdAt = System.currentTimeMillis(),
         )
     }
 
@@ -794,7 +795,7 @@ internal class AgentRunMessageProjector(
             if (targetIndex < 0) {
                 val id = resultFallbackId(runId, messages)
                 return messages + if (notice == null) {
-                    AgentMessageUi(id = id, content = content, isStreaming = false, renderMarkdown = true)
+                    AgentMessageUi(id = id, content = content, isStreaming = false, renderMarkdown = true, createdAt = System.currentTimeMillis())
                 } else {
                     SystemNoticeMessageUi(id, notice, detail)
                 }
