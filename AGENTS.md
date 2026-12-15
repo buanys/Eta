@@ -156,7 +156,7 @@ export JAVA_HOME="C:/Users/buan/eta-toolchain/jdk"
 
 ## 五、数据库
 
-当前版本 **43**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
+当前版本 **44**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
 
 ```
 30 → 31   conversation_messages.sources_json（上游）
@@ -183,6 +183,7 @@ export JAVA_HOME="C:/Users/buan/eta-toolchain/jdk"
 40 → 41   温层条目补 covered_turn_ids（turn 身份）
 41 → 42   conversation_messages 补 created_at（消息时间戳）
 42 → 43   token_usage_ledger（Token 用量账本），并把 usage_events 历史行一次性迁入
+43 → 44   provider_models 补 max_output_tokens_override（模型最大输出长度覆写）
 ```
 
 **加表或加列前先看这条链**，版本号一旦被占用不能复用。曾经因为上游和本地同时占用 v31 出过一次事故，补偿迁移就是那次留下的。
