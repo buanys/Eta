@@ -104,4 +104,12 @@
     <string name="flat_reasoning_short_xhigh">超高</string>
     <string name="flat_reasoning_short_max">最高</string>
     <string name="link_confirm_open_app">打开应用</string>
+    <string name="link_confirm_title">即将打开外部应用</string>
+    <string name="link_confirm_summary">该链接使用自定义协议“%1$s://”，将跳转至对应应用页面。</string>
+    <string name="link_confirm_mode_always">每次询问</string>
+    <string name="link_confirm_mode_24h">24 小时内不再提示</string>
+    <string name="link_confirm_mode_never">以后不再提示</string>
+    <string name="link_open_app_not_found">未找到可打开该链接的应用</string>
+    <string name="link_open_blocked">已拦截不安全或无效的链接协议</string>
+    <string name="link_copied_toast">已复制链接</string>
 </resources>

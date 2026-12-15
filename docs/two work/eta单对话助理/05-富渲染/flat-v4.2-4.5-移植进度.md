@@ -1,0 +1,55 @@
+# flat v4.2.0–v4.5.0 移植进度
+
+> 来源分支：`flat/feat/chat-flat-rich-ui`（`6c572bd8`）。清单见同目录 `flat-v4.2-4.5-移植清单.md`。
+> 记录时间：2026-12-15 起。
+> 状态：⬜ 未开始 / 🚧 进行中 / ✅ 已完成 / ⏭ 已跳过
+
+## 一、不碰数据库的移植项
+
+| # | 项目 | 状态 | 证据 / 备注 |
+|---|---|---|---|
+| 1 | `image_search` 搜图 + 配套富格式（eta-gallery 叠卡、eta-ui 直跳、裸链、网络图防盗链/Cookie/fallback） | ⬜ | |
+| 2 | 崩溃报告（CrashReportStore / CrashReportActivity / 免 Root 日志路径） | ⬜ | |
+| 3 | 外链安全确认（ExternalLinkPolicy / SafeUriHandlerHost） | 🚧 | 已移植并编译通过（2026-12-15 `:app:compileDebugKotlin`），待真机验证 |
+| 4 | update.json 多镜像更新 + 静默检查更新（改用自己的源） | ⬜ | |
+| 6 | Photo Picker 失败降级补强（合并本地 MediaStore 回查） | 🚧 | 已合并 flat 降级/缓存兜底/编码兜底并保留本地 MediaStore 回查，编译通过；待真机验证 |
+| 7 | 崩溃浮窗（`:crash` 独立进程 CrashOverlayService） | ⬜ | 依赖 #2 |
+| 8 | 液态玻璃主题（AgentOverlaySurfaceStyle / ChatChromeStyle） | ⬜ | |
+| 10 | `eta-video` 视频播放卡片 | ⬜ | |
+| 11 | 界面缩放 75–120% + 回车发送（本地已有 80–110% 缩放，做合并） | ⬜ | |
+| 12 | 定时任务 dispatch 修复（advanceScheduleOnDispatch） | 🚧 | 已合入 Dao/Repository/Runner 与 flat 单测，编译通过；待真机验证 |
+| 14 | `ask_user_question` 内联选择卡 | ⬜ | |
+| 15 | 多桌面图标与自定义快捷方式 | ⬜ | |
+| 16 | doctor 自助排障 | ⬜ | |
+| 17 | 悬浮胶囊布局策略、开屏建议、overlay 样式 | ⬜ | |
+| 24 | 选中引用（v4.1.0） | ⬜ | |
+| 25 | 消息时间戳（v4.1.0） | ⬜ | |
+
+## 二、碰数据库的移植项
+
+| # | 项目 | 状态 | 证据 / 备注 |
+|---|---|---|---|
+| 13 | Token 用量面板替换本地用量页，eta.db v42 迁移 `usage_events` 历史数据 | ⬜ | |
+
+## 三、DIFF 文件比对合并
+
+| # | 文件/项目 | 状态 | 证据 / 备注 |
+|---|---|---|---|
+| 18 | 项目 UI 三件套（MoveToProjectSheet / ProjectEditorSheet / ProjectEmptyChatState / ProjectRunContextTest） | ⬜ | |
+| 19 | `agent/terminal/files/FileActivityPayload.kt` | ⬜ | |
+| 20 | `ui/components/chat/FileActivityCard.kt` | ⬜ | |
+| 21 | `ui/components/chat/ContextCompactionSheet.kt` | ⬜ | |
+| 22 | `ui/components/DirectoryBrowserDialog.kt` | ⬜ | |
+| 23 | `ui/screens/projects/ProjectWorkingDirSection.kt` | ⬜ | |
+| 26 | `AgentConsolidatedToolsTest.kt` | ⬜ | |
+
+## 四、验证记录
+
+- [ ] 每批 `./gradlew --offline :app:compileDebugKotlin`
+- [ ] 相关单测
+- [ ] 关键路径真机装包验证
+- [ ] 最终汇总提交
+
+## 五、返工与跳过说明
+
+（暂无）

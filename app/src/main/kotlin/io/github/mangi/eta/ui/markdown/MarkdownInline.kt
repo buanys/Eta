@@ -508,14 +508,48 @@ private fun Char.needsCjkMathKerning(): Boolean {
 
 internal fun ASTNode.child(type: IElementType): ASTNode? = children.firstOrNull { it.type == type }
 
-/** 只放行明确安全的协议；其他 scheme 作为普通文字显示，不交给系统打开。 */
+/**
+ * 校验并规范化外部跳转链接：
+ * - 显式拦截高危脚本与本地文件/Provider 协议（javascript/file/content/intent 等）；
+ * - 放行标准网络/通信协议（http/https/mailto/tel/sms/geo）以及合法的第三方 App 自定义 scheme。
+ */
 internal fun safeLinkUrl(url: String): String? {
     val trimmed = url.trim()
-    val scheme = trimmed.substringBefore(':', missingDelimiterValue = "").lowercase()
-    return trimmed.takeIf { scheme in SAFE_LINK_SCHEMES }
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
+    val colonIndex = trimmed.indexOf(':')
+    if (colonIndex <= 0) return null
+    val scheme = trimmed.substring(0, colonIndex).lowercase()
+    if (!SCHEME_NAME_REGEX.matches(scheme)) return null
+    if (scheme in BLOCKED_LINK_SCHEMES) return null
+    if (scheme in BUILTIN_SAFE_SCHEMES) {
+        val rest = trimmed.substring(colonIndex + 1)
+        return trimmed.takeIf { rest.isNotBlank() }
+    }
+    if (!trimmed.startsWith("$scheme://", ignoreCase = true)) return null
+    val afterAuthority = trimmed.substring(colonIndex + 3)
+    return trimmed.takeIf { afterAuthority.isNotBlank() }
 }
 
-private val SAFE_LINK_SCHEMES = setOf("http", "https", "mailto")
+internal fun isCustomAppSchemeUrl(url: String): Boolean {
+    val scheme = url.trim().substringBefore(':', "").lowercase()
+    return scheme.isNotEmpty() && scheme !in BUILTIN_SAFE_SCHEMES
+}
+
+private val SCHEME_NAME_REGEX = Regex("^[a-z][a-z0-9+.-]{1,31}$")
+private val BUILTIN_SAFE_SCHEMES = setOf("http", "https", "mailto", "tel", "sms", "geo")
+private val BLOCKED_LINK_SCHEMES = setOf(
+    "javascript",
+    "vbscript",
+    "data",
+    "file",
+    "content",
+    "intent",
+    "android-app",
+    "blob",
+    "about",
+    "jar",
+    "resource",
+)
 
 /**
  * 处理 CommonMark 反斜杠转义与 HTML 实体。解析器把它们保留在 TEXT 叶子里，

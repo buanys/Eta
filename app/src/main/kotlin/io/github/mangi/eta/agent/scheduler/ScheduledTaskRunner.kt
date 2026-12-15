@@ -33,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -194,7 +195,6 @@ internal object ScheduledTaskRunner {
         // 未开启「运行时显示进度通知」且设备具备免 FGS 后台网络豁免（电池无限制 / Root / 前台）时，
         // 跳过 AgentExecutionService，仅持有有界 WakeLock 与绑定服务，实现运行时 0 通知静默执行。
         val leaseId = "scheduled:$runId"
-        val executionJobHolder = arrayOfNulls<ActiveExecution>(1)
         val allowBoundFallback = RootAccess.isGranted
         val needForegroundLease = task.showRunningNotification || !canRunSilentlyWithoutForegroundService(context)
         if (needForegroundLease) {
@@ -223,8 +223,8 @@ internal object ScheduledTaskRunner {
         ) * 1000L
         val wakeLock = acquireBoundedWakeLock(context, timeoutMs + 30_000L)
 
-        val job = scope.launch {
-            val execution = executionJobHolder[0]
+        lateinit var active: ActiveExecution
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 executeInternal(
                     context = context,
@@ -235,7 +235,7 @@ internal object ScheduledTaskRunner {
                     startedAt = startedAt,
                     advanceSchedule = advanceSchedule,
                     timeoutMs = timeoutMs,
-                    execution = execution,
+                    execution = active,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -270,14 +270,13 @@ internal object ScheduledTaskRunner {
                 }
             } finally {
                 ScheduledTaskRunReportRegistry.clear(runId)
-                activeByTaskId.remove(task.id)
+                activeByTaskId.remove(task.id, active)
                 publishActiveTasks()
                 if (needForegroundLease) AgentExecutionService.release(leaseId)
                 releaseWakeLockSafely(wakeLock)
             }
         }
-        val active = ActiveExecution(taskId = task.id, runId = runId, job = job)
-        executionJobHolder[0] = active
+        active = ActiveExecution(taskId = task.id, runId = runId, job = job)
         val previous = activeByTaskId.putIfAbsent(task.id, active)
         if (previous != null) {
             job.cancel()
@@ -286,6 +285,15 @@ internal object ScheduledTaskRunner {
             return false
         }
         publishActiveTasks()
+        if (advanceSchedule) {
+            ScheduledTaskRepository.advanceScheduleOnDispatch(
+                task = task,
+                scheduledForAt = scheduledForAt ?: startedAt,
+                nowMs = startedAt,
+                context = context,
+            )
+        }
+        job.start()
         return true
     }
 

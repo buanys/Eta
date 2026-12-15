@@ -141,8 +141,8 @@ internal object AgentImageCodec {
             )
         }
         val appContext = context.applicationContext
-        val stagingDirectory = File(appContext.filesDir, STAGED_ATTACHMENT_DIR)
-        if (!stagingDirectory.isDirectory && !stagingDirectory.mkdirs()) {
+        val stagingDirectory = resolveWritableStagingDirectory(appContext) ?: run {
+            AndroidAgentLogger.warn("stageAttachment failed: stage=staging_dir_unwritable")
             return StageResult.InvalidImage
         }
         cleanupStaleStagedAttachments(stagingDirectory)
@@ -517,7 +517,16 @@ internal object AgentImageCodec {
         if (!header.hasSupportedImageMagic()) return null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, options)
-        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        val fallbackBounds = if (options.outWidth > 0 && options.outHeight > 0) {
+            options.outWidth to options.outHeight
+        } else {
+            AgentModelImageEncoder.decodeFileBoundsWithFallback(file)
+        }
+        if (fallbackBounds == null) {
+            AndroidAgentLogger.warn("stageAttachment failed: stage=bounds_failed bytes=$length mime=$mimeHint")
+            return null
+        }
+        val (width, height) = fallbackBounds
         val mime = options.outMimeType
             ?.takeIf { it.isNotBlank() }
             ?: mimeHint.normalizedAgentImageMimeType()
@@ -525,10 +534,33 @@ internal object AgentImageCodec {
             reference = reference,
             mimeType = mime,
             bytes = length.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-            width = options.outWidth,
-            height = options.outHeight,
+            width = width,
+            height = height,
             source = source,
         )
+    }
+
+    private fun resolveWritableStagingDirectory(appContext: Context): File? {
+        val candidates = listOf(
+            File(appContext.filesDir, STAGED_ATTACHMENT_DIR),
+            File(appContext.cacheDir, STAGED_ATTACHMENT_DIR),
+        )
+        for (dir in candidates) {
+            if (dir.exists() && !dir.isDirectory) {
+                runCatching { dir.delete() }
+            }
+            if (!dir.isDirectory && !dir.mkdirs()) {
+                continue
+            }
+            val probe = File(dir, ".write-probe-${UUID.randomUUID()}")
+            val writable = runCatching {
+                probe.createNewFile().also { created ->
+                    if (created) probe.delete()
+                }
+            }.getOrDefault(false)
+            if (writable) return dir
+        }
+        return null
     }
 
     private fun decodeDataUrlBytes(dataUrl: String): ByteArray? {

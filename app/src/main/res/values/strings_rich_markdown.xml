@@ -104,4 +104,12 @@
     <string name="flat_reasoning_short_xhigh">XHigh</string>
     <string name="flat_reasoning_short_max">Max</string>
     <string name="link_confirm_open_app">Open App</string>
+    <string name="link_confirm_title">Open external app?</string>
+    <string name="link_confirm_summary">This link uses the custom scheme "%1$s://" and will switch to another app.</string>
+    <string name="link_confirm_mode_always">Ask every time</string>
+    <string name="link_confirm_mode_24h">Don\'t ask for 24 hours</string>
+    <string name="link_confirm_mode_never">Never ask again</string>
+    <string name="link_open_app_not_found">No installed app found to handle this link</string>
+    <string name="link_open_blocked">Blocked unsupported or unsafe link protocol</string>
+    <string name="link_copied_toast">Link copied</string>
 </resources>

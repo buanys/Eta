@@ -104,4 +104,12 @@
     <string name="flat_reasoning_short_xhigh">超高</string>
     <string name="flat_reasoning_short_max">最高</string>
     <string name="link_confirm_open_app">開啟應用</string>
+    <string name="link_confirm_title">即將開啟外部應用</string>
+    <string name="link_confirm_summary">該連結使用自訂協議“%1$s://”，將跳轉至對應應用頁面。</string>
+    <string name="link_confirm_mode_always">每次詢問</string>
+    <string name="link_confirm_mode_24h">24 小時內不再提示</string>
+    <string name="link_confirm_mode_never">以後不再提示</string>
+    <string name="link_open_app_not_found">找不到可開啟該連結的應用</string>
+    <string name="link_open_blocked">已攔截不安全或無效的連結協議</string>
+    <string name="link_copied_toast">已複製連結</string>
 </resources>

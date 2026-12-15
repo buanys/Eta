@@ -169,6 +169,32 @@ internal object ScheduledTaskRepository {
         return true
     }
 
+    /**
+     * 闹钟派发时立刻锁定并推进下一次触发时间：
+     * - 一次性任务先将 `nextRunAt` 置空（保留 `enabled` 到运行收尾时再关闭），防止同步主闹钟时反复捞出同一任务；
+     * - 周期任务按计划锚点先推到下一次未来时间点，彻底消灭 5 秒闹钟风暴与误判跳过。
+     */
+    suspend fun advanceScheduleOnDispatch(
+        task: ScheduledTask,
+        scheduledForAt: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        defaultZone: ZoneId = ZoneId.systemDefault(),
+        context: Context? = null,
+    ): Long? {
+        val nextRunAt = if (task.schedule.kind == ScheduledTaskTriggerKind.ONCE) {
+            null
+        } else {
+            ScheduledTaskScheduleCalculator.computeNextRunAt(
+                schedule = task.schedule,
+                afterMs = maxOf(nowMs, scheduledForAt),
+                quietHours = task.quietHours,
+                defaultZone = defaultZone,
+            )
+        }
+        dao(context).updateNextRunAt(task.id, nextRunAt, nowMs)
+        return nextRunAt
+    }
+
     suspend fun deleteTask(
         taskId: String,
         rescheduleAlarm: Boolean = true,

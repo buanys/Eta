@@ -288,4 +288,7 @@
   <string name="chat_sources_sheet_title">参考来源 (%1$d)</string>
   <string name="chat_sources_open_desc">在浏览器中打开</string>
   <string name="chat_sources_open_failed">无法打开该链接</string>
+    <string name="photo_picker_fallback_title">系统照片选择器异常</string>
+    <string name="photo_picker_fallback_summary">无法从系统照片选择器读取该图片（常见于系统垃圾清理破坏了媒体缓存）。可改用备用文档选择器选图，或直接在系统相册点「分享 → Eta」发送。</string>
+    <string name="photo_picker_fallback_action">改用备用选择器</string>
 </resources>
