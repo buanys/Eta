@@ -37,7 +37,7 @@ import androidx.room.migration.Migration
         ContextArchiveEntryEntity::class,
         ContextConstraintEntity::class,
     ],
-    version = 43,
+    version = 44,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -105,6 +105,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_40_41,
                         MIGRATION_41_42,
                         MIGRATION_42_43,
+                        MIGRATION_43_44,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -622,6 +623,14 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 found
             }
             if (!exists) execSQL("ALTER TABLE $table ADD COLUMN $column $type")
+        }
+
+        internal val MIGRATION_43_44 = Migration(43, 44) { database ->
+            database.addColumnIfMissing(
+                "provider_models",
+                "max_output_tokens_override",
+                "INTEGER",
+            )
         }
 
         private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
