@@ -241,13 +241,13 @@ internal fun ContextUsageStatsPopoverPopup(
     onMeasured: ((Size) -> Unit)? = null,
 ) {
     val stats = usage.sessionStats
-    val cacheHit = if (stats.promptTokens > 0 && stats.cachedTokens > 0) {
+    val cacheHit = if (stats.promptTokens > 0L && stats.cachedTokens > 0L) {
         formatCacheHitPercent(stats.cachedTokens, stats.promptTokens)
     } else {
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0) {
+    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0L) {
         "${formatTokensPerSecond(stats.decodeTokens.toDouble() / (stats.decodeMs.toDouble() / 1_000.0))} tok/s"
     } else {
         null
@@ -280,17 +280,17 @@ internal fun ContextUsageStatsPopoverPopup(
                     )
                 }
                 if (stats.hasTokenUsage) {
-                    if (stats.promptTokens > 0 || stats.outputTokens > 0) {
+                    if (stats.promptTokens > 0L || stats.outputTokens > 0L) {
                         if (cacheHit != null) {
                             StatsDetailRow(label = stringResource(R.string.stats_cache_hit), value = "$cacheHit%")
                         }
-                        if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0) {
+                        if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0L) {
                             StatsDetailRow(
                                 label = stringResource(R.string.stats_cache_write),
                                 value = "${formatExactTokenCount(stats.cacheWriteTokens)} tok",
                             )
                         }
-                        if (stats.cachedTokens > 0) {
+                        if (stats.cachedTokens > 0L) {
                             StatsDetailRow(
                                 label = stringResource(R.string.stats_cache_read),
                                 value = "${formatExactTokenCount(stats.cachedTokens)} tok",
@@ -605,8 +605,8 @@ private fun StatsDetailRow(
 
 @Composable
 private fun StatsOutputRow(
-    outputTokens: Int,
-    reasoningTokens: Int,
+    outputTokens: Long,
+    reasoningTokens: Long,
 ) {
     val labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val valueColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.82f)
@@ -624,7 +624,7 @@ private fun StatsOutputRow(
             color = labelColor,
         )
         Spacer(Modifier.width(16.dp))
-        val reasoningSuffix = if (reasoningTokens > 0) {
+        val reasoningSuffix = if (reasoningTokens > 0L) {
             stringResource(R.string.stats_output_reasoning_suffix, formatExactTokenCount(reasoningTokens))
         } else {
             null
@@ -735,11 +735,14 @@ internal fun formatTokensPerSecond(tps: Double): String {
     return if (decimal == 0) whole.toString() else "$whole.$decimal"
 }
 
-internal fun formatExactTokenCount(tokens: Int, locale: Locale = Locale.getDefault()): String =
-    NumberFormat.getIntegerInstance(locale).format(tokens.coerceAtLeast(0))
+internal fun formatExactTokenCount(tokens: Long, locale: Locale = Locale.getDefault()): String =
+    NumberFormat.getIntegerInstance(locale).format(tokens.coerceAtLeast(0L))
 
-internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String? {
-    if (promptTokens <= 0 || cachedTokens < 0) return null
+internal fun formatExactTokenCount(tokens: Int, locale: Locale = Locale.getDefault()): String =
+    formatExactTokenCount(tokens.toLong(), locale)
+
+internal fun formatCacheHitPercent(cachedTokens: Long, promptTokens: Long): String? {
+    if (promptTokens <= 0L || cachedTokens < 0L) return null
     if (cachedTokens >= promptTokens) return "100"
     val ratio = cachedTokens.toDouble() / promptTokens.toDouble() * 100.0
     val rounded = ratio.roundToInt()
@@ -747,3 +750,6 @@ internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String
     val oneDecimal = (ratio * 10.0).toInt() / 10.0
     return if (oneDecimal < 100.0) "%.1f".format(Locale.US, oneDecimal) else "99.9"
 }
+
+internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String? =
+    formatCacheHitPercent(cachedTokens.toLong(), promptTokens.toLong())
