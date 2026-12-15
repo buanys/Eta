@@ -77,6 +77,8 @@ import io.github.mangi.eta.core.CrashReportSummary
 import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.AppIconSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.SelfHelpDoctorScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -1037,7 +1039,23 @@ fun AgentAppRoot(
             SpeechOssScreen(onBack = onPop)
         }
         secondaryEntry<AppRoute.AppearanceSettings>(swipeDismiss, showTopBarBackButton) {
-            AppearanceSettingsScreen(onBack = onPop)
+            AppearanceSettingsScreen(
+                onBack = onPop,
+                onOpenAppIconSettings = { onPush(AppRoute.AppIconSettings) },
+            )
+        }
+        secondaryEntry<AppRoute.AppIconSettings>(swipeDismiss, showTopBarBackButton) {
+            AppIconSettingsScreen(onBack = onPop)
+        }
+        secondaryEntry<AppRoute.SelfHelpDoctor>(swipeDismiss, showTopBarBackButton) {
+            SelfHelpDoctorScreen(
+                onStartDoctorDiagnosis = { prompt ->
+                    createConversation()
+                    requestExecutionNotifications()
+                    agentState.sendCurrentMessage(prompt)
+                },
+                onBack = onPop,
+            )
         }
         secondaryEntry<AppRoute.DataBackup>(swipeDismiss, showTopBarBackButton) {
             DataBackupScreen(
@@ -2062,6 +2080,8 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.Permissions,
     AppRoute.SystemEnhance,
     AppRoute.AppearanceSettings,
+    AppRoute.AppIconSettings,
+    AppRoute.SelfHelpDoctor,
     AppRoute.SpeechSettings,
     AppRoute.SpeechRecognition,
     AppRoute.SpeechSynthesis,

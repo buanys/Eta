@@ -39,6 +39,16 @@
       "hasReferences": false,
       "hasAssets": false,
       "hasEvals": false
+    },
+    {
+      "id": "eta-flat-doctor",
+      "name": "eta-flat-doctor",
+      "description": "Eta 官方自助诊断与疑难杂症排障专家。当用户询问闪退、权限失效、无障碍被杀、悬浮窗遮挡、模型报错或传入 $eta-flat-doctor 诊断请求时使用。",
+      "assetPath": "builtin_skills/eta-flat-doctor",
+      "hasScripts": false,
+      "hasReferences": true,
+      "hasAssets": false,
+      "hasEvals": false
     }
   ]
 }

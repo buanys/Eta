@@ -827,6 +827,12 @@ private fun SettingsPageContent(
                     onClick = checkForUpdate,
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.self_help_doctor_title),
+                    summary = stringResource(R.string.self_help_doctor_summary),
+                    onClick = { onNavigate(AppRoute.SelfHelpDoctor) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.SelfHelpDoctor),
+                )
+                ArrowPreference(
                     title = stringResource(R.string.ui_about_feedback_title),
                     onClick = { openUrl("https://github.com/Mangi-11/Eta/issues") },
                 )
@@ -975,7 +981,11 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     is AppRoute.LinuxFiles,
     -> AppRoute.LinuxEnvironment
 
-    AppRoute.AppearanceSettings -> AppRoute.AppearanceSettings
+    AppRoute.AppearanceSettings,
+    AppRoute.AppIconSettings,
+    -> AppRoute.AppearanceSettings
+
+    AppRoute.SelfHelpDoctor -> AppRoute.Settings
 
     AppRoute.SpeechSettings,
     AppRoute.SpeechRecognition,

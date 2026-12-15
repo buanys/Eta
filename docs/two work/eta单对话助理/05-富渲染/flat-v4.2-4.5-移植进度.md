@@ -19,8 +19,8 @@
 | 11 | 界面缩放 75–120% + 回车发送（本地已有 80–110% 缩放，做合并） | ⬜ | |
 | 12 | 定时任务 dispatch 修复（advanceScheduleOnDispatch） | 🚧 | 已合入 Dao/Repository/Runner 与 flat 单测，编译通过；待真机验证 |
 | 14 | `ask_user_question` 内联选择卡 | 🚧 | 已移植模型/执行器/卡片/AgentLoop 暂停/工具登记/摘要/字符串/测试并编译通过；待单测与真机验证 |
-| 15 | 多桌面图标与自定义快捷方式 | ⬜ | |
-| 16 | doctor 自助排障 | ⬜ | |
+| 15 | 多桌面图标与自定义快捷方式 | 🚧 | 已移植 8 套图标资源、manifest 8 个 activity-alias、AppIconManager/Catalog/CustomShortcutHelper、设置页入口并编译通过；待真机验证 |
+| 16 | doctor 自助排障 | 🚧 | 已移植 SelfHelpDoctorScreen、内置 eta-flat-doctor skill（文案/链接改为 Eta 自有）、设置页入口并编译通过；待真机验证 |
 | 17 | 悬浮胶囊布局策略、开屏建议、overlay 样式 | ⬜ | |
 | 24 | 选中引用（v4.1.0） | ⬜ | |
 | 25 | 消息时间戳（v4.1.0） | ⬜ | |

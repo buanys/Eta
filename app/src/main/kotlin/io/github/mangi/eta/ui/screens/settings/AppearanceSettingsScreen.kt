@@ -91,7 +91,10 @@ private val DEFAULT_ILLUSTRATION_GRADIENT = listOf(Color(0xFF406EFF), Color(0xFF
 private val PREVIEW_WIDE_MIN_WIDTH = 560.dp
 
 @Composable
-internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
+internal fun AppearanceSettingsScreen(
+    onBack: () -> Unit,
+    onOpenAppIconSettings: () -> Unit = {},
+) {
     val appearance = LocalAppearanceSettings.current
     val isDark = LocalResolvedDarkMode.current
     val isBlurSupported = isRuntimeShaderSupported()
@@ -312,6 +315,11 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     },
                     onClick = ::openDensityScaleDialog,
                     holdDownState = showDensityScaleDialog,
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.app_icon_settings_title),
+                    summary = stringResource(R.string.app_icon_entry_summary),
+                    onClick = onOpenAppIconSettings,
                 )
             }
         }
