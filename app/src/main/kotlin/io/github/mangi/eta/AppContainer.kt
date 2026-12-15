@@ -18,7 +18,6 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.core.trace.TraceSinks
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
-import io.github.mangi.eta.data.repository.UsageStatsRepository
 import io.github.mangi.eta.data.trace.RoomTraceSink
 import io.github.mangi.eta.data.trace.TraceRepository
 import io.github.mangi.eta.ui.app.PredictiveBackController
@@ -114,7 +113,6 @@ internal class AppContainer(
             }
         }
         applicationScope.launch {
-            runCatching { UsageStatsRepository(appContext).prune() }
         }
         applicationScope.launch {
             linuxEnvironmentSettingsRepository.initialize(appContext)

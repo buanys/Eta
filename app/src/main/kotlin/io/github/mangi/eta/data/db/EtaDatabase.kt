@@ -30,13 +30,14 @@ import androidx.room.migration.Migration
         ProjectEntity::class,
         SubagentSessionEntity::class,
         UsageEventEntity::class,
+        TokenUsageEntity::class,
         TraceSpanEntity::class,
         TraceGoldenPathEntity::class,
         ContextEpisodeEntity::class,
         ContextArchiveEntryEntity::class,
         ContextConstraintEntity::class,
     ],
-    version = 42,
+    version = 43,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -50,6 +51,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun subagentSessionDao(): SubagentSessionDao
     abstract fun usageEventDao(): UsageEventDao
+    abstract fun tokenUsageDao(): TokenUsageDao
     abstract fun traceDao(): TraceDao
     abstract fun contextArchiveDao(): ContextArchiveDao
     abstract fun contextConstraintDao(): ContextConstraintDao
@@ -102,6 +104,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_39_40,
                         MIGRATION_40_41,
                         MIGRATION_41_42,
+                        MIGRATION_42_43,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -520,6 +523,73 @@ internal abstract class EtaDatabase : RoomDatabase() {
         }
 
         /** v40 → v41：turn 身份（折叠覆盖的用户轮次消息 id）。 */
+        internal val MIGRATION_42_43 = Migration(42, 43) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS token_usage_ledger (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "entry_key TEXT NOT NULL, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "conversation_title TEXT NOT NULL, " +
+                    "message_id TEXT NOT NULL, " +
+                    "provider_id TEXT NOT NULL, " +
+                    "provider_name TEXT NOT NULL, " +
+                    "model_id TEXT NOT NULL, " +
+                    "model_name TEXT NOT NULL, " +
+                    "request_kind TEXT NOT NULL, " +
+                    "input_tokens INTEGER NOT NULL, " +
+                    "output_tokens INTEGER NOT NULL, " +
+                    "reasoning_tokens INTEGER NOT NULL, " +
+                    "cached_tokens INTEGER NOT NULL, " +
+                    "cache_write_tokens INTEGER NOT NULL, " +
+                    "context_tokens INTEGER NOT NULL, " +
+                    "step_count INTEGER NOT NULL, " +
+                    "llm_ms INTEGER NOT NULL, " +
+                    "tool_ms INTEGER NOT NULL, " +
+                    "ttft_ms INTEGER NOT NULL, " +
+                    "ttft_steps INTEGER NOT NULL, " +
+                    "decode_ms INTEGER NOT NULL, " +
+                    "decode_tokens INTEGER NOT NULL, " +
+                    "timestamp_ms INTEGER NOT NULL, " +
+                    "day_key TEXT NOT NULL)"
+            )
+            database.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_token_usage_ledger_entry_key " +
+                    "ON token_usage_ledger(entry_key)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_token_usage_ledger_timestamp_ms " +
+                    "ON token_usage_ledger(timestamp_ms)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_token_usage_ledger_day_key " +
+                    "ON token_usage_ledger(day_key)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_token_usage_ledger_conversation_id " +
+                    "ON token_usage_ledger(conversation_id)"
+            )
+            // 把旧 usage_events 历史记录一次性迁入新账本，entry_key 以原文行 id 幂等去重。
+            database.execSQL(
+                "INSERT OR IGNORE INTO token_usage_ledger(" +
+                    "entry_key, conversation_id, conversation_title, message_id, " +
+                    "provider_id, provider_name, model_id, model_name, request_kind, " +
+                    "input_tokens, output_tokens, reasoning_tokens, cached_tokens, " +
+                    "cache_write_tokens, context_tokens, step_count, llm_ms, tool_ms, " +
+                    "ttft_ms, ttft_steps, decode_ms, decode_tokens, timestamp_ms, day_key" +
+                    ") SELECT " +
+                    "'usage-event-' || u.id, " +
+                    "u.conversation_id, COALESCE(c.title, ''), u.message_id, " +
+                    "COALESCE(u.provider_id, ''), '', " +
+                    "COALESCE(u.model_id, ''), COALESCE(u.model_label, u.model_id, ''), " +
+                    "u.request_kind, u.input_tokens, u.output_tokens, u.reasoning_tokens, " +
+                    "u.cached_tokens, u.cache_write_tokens, 0, u.step_count, u.llm_ms, " +
+                    "0, 0, 0, 0, 0, u.time_ms, " +
+                    "strftime('%Y-%m-%d', u.time_ms / 1000, 'unixepoch', 'localtime') " +
+                    "FROM usage_events u " +
+                    "LEFT JOIN conversations c ON c.id = u.conversation_id"
+            )
+        }
+
         internal val MIGRATION_41_42 = Migration(41, 42) { database ->
             database.execSQL(
                 "ALTER TABLE conversation_messages ADD COLUMN " +

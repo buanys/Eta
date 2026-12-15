@@ -29,7 +29,7 @@
 
 | # | 项目 | 状态 | 证据 / 备注 |
 |---|---|---|---|
-| 13 | Token 用量面板替换本地用量页，eta.db v42 迁移 `usage_events` 历史数据 | ⬜ | |
+| 13 | Token 用量面板替换本地用量页，eta.db v43 迁移 `usage_events` 历史数据 | 🚧 | 已移植 TokenUsageEntities/Dao/Repository/Screen 与测试，替换旧用量页并删除旧 UsageStatsScreen/Repository/Heatmap；eta.db v43 建表并一次性迁移 usage_events 历史行（entry_key=usage-event-<id>），运行结束写账本；编译通过；待单测与真机验证 |
 
 ## 三、DIFF 文件比对合并
 

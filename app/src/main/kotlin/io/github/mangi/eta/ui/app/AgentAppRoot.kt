@@ -153,7 +153,7 @@ import io.github.mangi.eta.ui.screens.plugins.AgentPluginsScreen
 import io.github.mangi.eta.ui.screens.plugins.PluginDetailScreen
 import io.github.mangi.eta.ui.screens.plugins.PluginPanelScreen
 import io.github.mangi.eta.ui.screens.settings.TraceScreen
-import io.github.mangi.eta.ui.screens.settings.UsageStatsScreen
+import io.github.mangi.eta.ui.screens.settings.TokenUsageScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1217,7 +1217,7 @@ fun AgentAppRoot(
             TraceScreen(onBack = onPop)
         }
         secondaryEntry<AppRoute.UsageStats>(swipeDismiss, showTopBarBackButton) {
-            UsageStatsScreen(onBack = onPop)
+            TokenUsageScreen(onBack = onPop)
         }
     }
 

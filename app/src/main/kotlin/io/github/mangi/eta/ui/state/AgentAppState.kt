@@ -52,6 +52,7 @@ import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 import io.github.mangi.eta.data.repository.backup.EtaBackupSummary
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import io.github.mangi.eta.data.repository.TokenUsageRepository
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
@@ -2712,6 +2713,37 @@ internal class AgentAppState(
         conversationIdForRun(runId)?.let { id -> conversationsById[id]?.let {
             updateConversation(id, RoleplayConversationReducer.linkRun(it, runId))
         } }
+        conversationsById[completedConversationId]?.let { completedConversation ->
+            val resolved = providers.enabledModel(completedConversation.modelId)
+                ?: providers.enabledModel(modelPickerState.selectedModel?.id)
+            val fallbackProvider = resolved?.provider ?: providers.firstOrNull { p ->
+                p.models.any { it.modelId == completedConversation.modelId || it.id == completedConversation.modelId }
+            }
+            val fallbackModel = resolved?.model ?: fallbackProvider?.models?.firstOrNull {
+                it.modelId == completedConversation.modelId || it.id == completedConversation.modelId
+            }
+            val providerId = fallbackProvider?.id.orEmpty()
+            val providerName = fallbackProvider?.name.orEmpty()
+            val modelId = fallbackModel?.modelId?.ifBlank { fallbackModel.id }
+                ?: completedConversation.modelId.orEmpty()
+            val modelName = fallbackModel?.displayName?.ifBlank { fallbackModel.modelId } ?: modelId
+            val snapshotMessages = completedConversation.messages
+            val conversationTitle = conversationTitles[completedConversationId].orEmpty()
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    TokenUsageRepository.recordMessages(
+                        context = appContext,
+                        conversationId = completedConversationId,
+                        conversationTitle = conversationTitle,
+                        providerId = providerId,
+                        providerName = providerName,
+                        modelId = modelId,
+                        modelName = modelName,
+                        messages = snapshotMessages,
+                    )
+                }
+            }
+        }
         runMessageProjector.clearRun(runId)
         refreshConversationSummaries()
         persistRunResult(runId, completedConversationId, result, acknowledgeRuntimeResult,

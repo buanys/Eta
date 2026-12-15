@@ -533,7 +533,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.MemoryType -> stringResource(R.string.ui_memory_b55ff5)
     is AppRoute.Plugins -> stringResource(R.string.route_plugins)
     is AppRoute.PluginDetail, is AppRoute.PluginPanel -> stringResource(R.string.route_plugins)
-    is AppRoute.UsageStats -> stringResource(R.string.usage_stats_title)
+    is AppRoute.UsageStats -> stringResource(R.string.token_usage_title)
     is AppRoute.Trace -> stringResource(R.string.trace_title)
     is AppRoute.Terminal -> stringResource(R.string.route_terminal)
     is AppRoute.Tools -> stringResource(R.string.route_tools)
