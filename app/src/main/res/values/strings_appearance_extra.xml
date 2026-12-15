@@ -14,4 +14,11 @@
   <string name="appearance_empty_suggestions_hidden">Minimal blank (hidden)</string>
   <string name="appearance_hide_empty_greeting">Hide greeting title too</string>
   <string name="appearance_hide_empty_greeting_summary">Leave a clean full-screen canvas for your wallpaper</string>
+  <string name="appearance_custom_prompt_add">Add shortcut (%1$d/6)</string>
+  <string name="appearance_custom_prompt_new_title">New quick prompt</string>
+  <string name="appearance_custom_prompt_edit_title">Edit quick prompt</string>
+  <string name="appearance_custom_prompt_title_hint">Display title (e.g. Start SillyTavern)</string>
+  <string name="appearance_custom_prompt_body_hint">Prompt text or template</string>
+  <string name="appearance_custom_prompt_send_immediately">Send immediately on tap</string>
+  <string name="appearance_custom_prompt_send_immediately_summary">Off: fills the input box so you can edit before sending</string>
 </resources>

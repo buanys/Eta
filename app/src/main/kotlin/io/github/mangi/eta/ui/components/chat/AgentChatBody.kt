@@ -511,6 +511,7 @@ private fun AgentChatScaffold(
                     EmptyChatState(
                         showSuggestions = showEmptySuggestions,
                         onSuggestionClick = onSuggestionClick,
+                        onSuggestionSubmit = onSubmit,
                         modifier = emptyModifier,
                     )
                 }
@@ -1339,6 +1340,7 @@ private val EmptyChatCompactHeightThreshold = 420.dp
 private fun EmptyChatState(
     showSuggestions: Boolean,
     onSuggestionClick: (String) -> Unit,
+    onSuggestionSubmit: (String) -> Unit = onSuggestionClick,
     modifier: Modifier = Modifier,
 ) {
     val character = LocalRoleplayChat.current
@@ -1364,6 +1366,7 @@ private fun EmptyChatState(
             title = entry.title,
             icon = entry.icon,
             prompt = entry.prompt,
+            sendImmediately = entry.sendImmediately,
         )
     }
 
@@ -1466,7 +1469,7 @@ private fun EmptyChatState(
                                     SuggestionCard(
                                         item = item,
                                         compact = isCompactHeight,
-                                        onClick = { onSuggestionClick(item.prompt) },
+                                        onClick = { if (item.sendImmediately) onSuggestionSubmit(item.prompt) else onSuggestionClick(item.prompt) },
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -1538,6 +1541,7 @@ private data class SuggestionItem(
     val title: String,
     val icon: VariableSymbol,
     val prompt: String,
+    val sendImmediately: Boolean = false,
 )
 
 /**

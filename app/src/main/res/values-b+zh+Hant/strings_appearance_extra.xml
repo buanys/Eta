@@ -14,4 +14,11 @@
   <string name="appearance_empty_suggestions_hidden">極簡留白（隱藏）</string>
   <string name="appearance_hide_empty_greeting">同時隱藏問候標題</string>
   <string name="appearance_hide_empty_greeting_summary">開啟後新會話不顯示「有什麼可以幫你？」，完整保留桌布視野</string>
+  <string name="appearance_custom_prompt_add">新增快捷指令（%1$d/6）</string>
+  <string name="appearance_custom_prompt_new_title">新建快捷指令</string>
+  <string name="appearance_custom_prompt_edit_title">編輯快捷指令</string>
+  <string name="appearance_custom_prompt_title_hint">顯示短標題（如：啟動酒館）</string>
+  <string name="appearance_custom_prompt_body_hint">實際傳送內容或預填範本</string>
+  <string name="appearance_custom_prompt_send_immediately">點擊後直接傳送</string>
+  <string name="appearance_custom_prompt_send_immediately_summary">關閉時僅填入輸入框並定位游標，方便補充關鍵字</string>
 </resources>

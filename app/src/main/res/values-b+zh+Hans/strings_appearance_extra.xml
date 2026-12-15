@@ -14,4 +14,11 @@
   <string name="appearance_empty_suggestions_hidden">极简留白（隐藏）</string>
   <string name="appearance_hide_empty_greeting">同时隐藏问候标题</string>
   <string name="appearance_hide_empty_greeting_summary">开启后新会话不显示「有什么可以帮你？」，完整保留壁纸视野</string>
+  <string name="appearance_custom_prompt_add">添加快捷指令（%1$d/6）</string>
+  <string name="appearance_custom_prompt_new_title">新建快捷指令</string>
+  <string name="appearance_custom_prompt_edit_title">编辑快捷指令</string>
+  <string name="appearance_custom_prompt_title_hint">展示短标题（如：启动酒馆）</string>
+  <string name="appearance_custom_prompt_body_hint">实际发送内容或预填模板</string>
+  <string name="appearance_custom_prompt_send_immediately">点击后直接发送</string>
+  <string name="appearance_custom_prompt_send_immediately_summary">关闭时仅填入输入框并定位光标，方便补充关键词</string>
 </resources>

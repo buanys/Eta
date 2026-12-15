@@ -8,6 +8,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,9 +22,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -35,7 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -56,6 +68,7 @@ import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
 import io.github.mangi.eta.data.model.ChatChromeStyle
+import io.github.mangi.eta.data.model.CustomQuickPrompt
 import io.github.mangi.eta.data.model.EmptyStateSuggestionMode
 import io.github.mangi.eta.data.model.MAX_APPEARANCE_DENSITY_SCALE
 import io.github.mangi.eta.data.model.MIN_APPEARANCE_DENSITY_SCALE
@@ -69,8 +82,10 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import java.util.UUID
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -106,6 +121,8 @@ internal fun AppearanceSettingsScreen(
         mutableFloatStateOf((appearance.densityScale * 100f).roundToInt().toFloat())
     }
     var showDensityScaleDialog by remember { mutableStateOf(false) }
+    var showPromptEditor by remember { mutableStateOf(false) }
+    var editingPrompt by remember { mutableStateOf<CustomQuickPrompt?>(null) }
     val densityScaleTextState = rememberTextFieldState()
 
     LaunchedEffect(appearance.densityScale) {
@@ -171,6 +188,34 @@ internal fun AppearanceSettingsScreen(
                 onConfirm = { percent ->
                     commitDensityScale(percent)
                     showDensityScaleDialog = false
+                },
+            )
+            EmptyStatePromptEditorDialog(
+                show = showPromptEditor,
+                editingPrompt = editingPrompt,
+                onDismiss = { showPromptEditor = false },
+                onSave = { title, promptText, sendImmediately ->
+                    val existing = editingPrompt
+                    update { current ->
+                        val nextList = if (existing == null) {
+                            current.customQuickPrompts + CustomQuickPrompt(
+                                id = UUID.randomUUID().toString(),
+                                title = title,
+                                prompt = promptText,
+                                sendImmediately = sendImmediately,
+                            )
+                        } else {
+                            current.customQuickPrompts.map {
+                                if (it.id == existing.id) {
+                                    it.copy(title = title, prompt = promptText, sendImmediately = sendImmediately)
+                                } else {
+                                    it
+                                }
+                            }
+                        }
+                        current.copy(customQuickPrompts = nextList)
+                    }
+                    showPromptEditor = false
                 },
             )
         },
@@ -386,6 +431,102 @@ internal fun AppearanceSettingsScreen(
                         },
                     )
                 }
+                if (appearance.emptyStateSuggestionMode == EmptyStateSuggestionMode.CUSTOM) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        appearance.customQuickPrompts.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.04f))
+                                    .clickable {
+                                        editingPrompt = item
+                                        showPromptEditor = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.Medium),
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = item.prompt,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp),
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            update { current ->
+                                                current.copy(
+                                                    customQuickPrompts = current.customQuickPrompts.filterNot { it.id == item.id },
+                                                )
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.action_delete),
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MiuixTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                        if (appearance.customQuickPrompts.size < 6) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                    .clickable {
+                                        editingPrompt = null
+                                        showPromptEditor = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp),
+                                    tint = MiuixTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        R.string.appearance_custom_prompt_add,
+                                        appearance.customQuickPrompts.size,
+                                    ),
+                                    style = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.Medium),
+                                    color = MiuixTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -582,3 +723,63 @@ private val DigitsOnlyTransformation = InputTransformation {
 }
 
 private fun formatDensityScalePercent(value: Float): String = "${value.roundToInt()}%"
+
+@Composable
+private fun EmptyStatePromptEditorDialog(
+    show: Boolean,
+    editingPrompt: CustomQuickPrompt?,
+    onDismiss: () -> Unit,
+    onSave: (title: String, prompt: String, sendImmediately: Boolean) -> Unit,
+) {
+    val titleState = remember(show, editingPrompt?.id) {
+        TextFieldState(editingPrompt?.title.orEmpty())
+    }
+    val promptState = remember(show, editingPrompt?.id) {
+        TextFieldState(editingPrompt?.prompt.orEmpty())
+    }
+    var sendImmediately by remember(show, editingPrompt?.id) {
+        mutableStateOf(editingPrompt?.sendImmediately ?: false)
+    }
+    GlassDialog(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
+        title = stringResource(
+            if (editingPrompt == null) R.string.appearance_custom_prompt_new_title
+            else R.string.appearance_custom_prompt_edit_title,
+        ),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassTextField(
+                state = titleState,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                label = stringResource(R.string.appearance_custom_prompt_title_hint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassTextField(
+                state = promptState,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 5),
+                label = stringResource(R.string.appearance_custom_prompt_body_hint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SwitchPreference(
+                title = stringResource(R.string.appearance_custom_prompt_send_immediately),
+                summary = stringResource(R.string.appearance_custom_prompt_send_immediately_summary),
+                checked = sendImmediately,
+                onCheckedChange = { sendImmediately = it },
+            )
+            DialogActions(
+                confirmText = stringResource(R.string.action_save),
+                confirmEnabled = titleState.text.isNotBlank() && promptState.text.isNotBlank(),
+                onCancel = onDismiss,
+                onConfirm = {
+                    val cleanTitle = titleState.text.toString().trim()
+                    val cleanPrompt = promptState.text.toString().trim()
+                    if (cleanTitle.isNotEmpty() && cleanPrompt.isNotEmpty()) {
+                        onSave(cleanTitle, cleanPrompt, sendImmediately)
+                    }
+                },
+            )
+        }
+    }
+}
