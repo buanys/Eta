@@ -28,6 +28,36 @@ internal sealed interface AgentEvent {
         val archiveId: String = "",
         val summaryText: String = "",
         val coveredUserTurns: Int = 0,
+        /** 触发来源：manual / provider_threshold / checkpoint_only / unknown。 */
+        val trigger: String = "",
+        /** provider 声明的上下文窗口；null 表示未知，不参与预算判断。 */
+        val windowTokens: Int? = null,
+        /** 窗口来源：config / unknown。绝不把默认估算写成 provider 声明。 */
+        val windowSource: String = "",
+        /** before 值的来源：provider / estimate / unknown。 */
+        val beforeSource: String = "",
+        /** after 值的来源：provider / estimate / unknown；无法测量即 unknown，不猜。 */
+        val afterSource: String = "",
+        /** 折叠前缀在活动历史中的结束下标（切点），-1 表示未确定。 */
+        val cutIndex: Int = -1,
+        /** 本次折入摘要的活动消息条数。 */
+        val foldedMessages: Int = 0,
+        /** 切点之后原样保留的消息条数。 */
+        val retainedMessages: Int = 0,
+        /** 压缩时按窗口扣掉预留/余量/工具开销后的可用 token；null 表示窗口未知。 */
+        val usableTokens: Int? = null,
+        /** 模型声明的输出预留 token；null 表示未声明。 */
+        val outputReserveTokens: Int? = null,
+        /** 本地估算的安全余量 token；null 表示窗口未知。 */
+        val safetyMarginTokens: Int? = null,
+        /** 本地估算的工具 schema 开销 token；null 表示没有工具。 */
+        val toolOverheadTokens: Int? = null,
+        /** 折叠前缀的成分归因，如 "user=3,assistant=3,tool=2,summary=1"。 */
+        val sourceAttribution: String = "",
+        /** 因摘要未产生净缩减而重试的次数。 */
+        val retries: Int = 0,
+        /** 提交前确定性核对的结果摘要，如 "net_reduction=ok,pending_tools=none,constraints=ok"。 */
+        val checks: String = "",
     ) : AgentEvent {
         val displayMessage: String get() = when (phase) {
             PHASE_STARTED -> RUNNING_DETAIL
@@ -44,6 +74,21 @@ internal sealed interface AgentEvent {
             append(", code=").append(reasonCode.toSafeLogToken())
             if (archiveId.isNotBlank()) append(", archive_id=").append(archiveId.toSafeLogToken())
             if (coveredUserTurns > 0) append(", covered=").append(coveredUserTurns)
+            if (trigger.isNotBlank()) append(", trigger=").append(trigger.toSafeLogToken())
+            append(", window=").append(windowTokens)
+            if (windowSource.isNotBlank()) append(", window_src=").append(windowSource.toSafeLogToken())
+            if (beforeSource.isNotBlank()) append(", before_src=").append(beforeSource.toSafeLogToken())
+            if (afterSource.isNotBlank()) append(", after_src=").append(afterSource.toSafeLogToken())
+            if (cutIndex >= 0) append(", cut=").append(cutIndex)
+            if (foldedMessages > 0) append(", folded=").append(foldedMessages)
+            if (retainedMessages > 0) append(", retained=").append(retainedMessages)
+            if (usableTokens != null) append(", usable=").append(usableTokens)
+            if (outputReserveTokens != null) append(", output_reserve=").append(outputReserveTokens)
+            if (safetyMarginTokens != null) append(", margin=").append(safetyMarginTokens)
+            if (toolOverheadTokens != null) append(", tool_overhead=").append(toolOverheadTokens)
+            if (sourceAttribution.isNotBlank()) append(", sources=").append(sourceAttribution.toSafeLogToken())
+            if (retries > 0) append(", retries=").append(retries)
+            if (checks.isNotBlank()) append(", checks=").append(checks.toSafeLogToken())
             usage?.let { u ->
                 append(", in=").append(u.inputTokens)
                 append(", cache=").append(u.cachedTokens)
@@ -72,10 +117,23 @@ internal sealed interface AgentEvent {
 
     data class RoundStarted(
         val round: Int,
-        val messageCount: Int
+        val messageCount: Int,
+        /** 本地前缀指纹（tools 段）；只作本地比较，不代表 provider 缓存命中。 */
+        val toolsHash: String = "",
+        /** 本地前缀指纹（system 段）。 */
+        val systemHash: String = "",
+        /** 本地前缀指纹（历史段）。 */
+        val historyHash: String = "",
+        /** 本地前缀指纹（不含本次最后一条的历史头部）。 */
+        val historyHeadHash: String = "",
     ) : AgentEvent {
-        override fun toLogLine(): String =
-            "round_started round=$round, messages=$messageCount"
+        override fun toLogLine(): String = buildString {
+            append("round_started round=$round, messages=$messageCount")
+            if (toolsHash.isNotBlank()) append(", tools=").append(toolsHash)
+            if (systemHash.isNotBlank()) append(", system=").append(systemHash)
+            if (historyHash.isNotBlank()) append(", history=").append(historyHash)
+            if (historyHeadHash.isNotBlank()) append(", history_head=").append(historyHeadHash)
+        }
     }
 
     data class ModelRetryScheduled(

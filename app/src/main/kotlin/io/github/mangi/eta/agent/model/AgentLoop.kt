@@ -58,6 +58,10 @@ internal class AgentLoop(
     private val maxRounds: Int? = null,
     private val repeatToolBreakerEnabled: Boolean = false,
     subagentsDigestProvider: (() -> String)? = null,
+    private val onArchive: ((AgentCompactionArchive) -> Unit)? = null,
+    private val constraints: List<String> = emptyList(),
+    /** 任务状态卡唯一写入口；只在请求副本尾部投影，不回写历史。 */
+    private val workingState: io.github.mangi.eta.agent.context.AgentWorkingStateStore? = null,
 ) {
     data class Result(
         val content: String,
@@ -93,6 +97,8 @@ internal class AgentLoop(
         messageProjector = { source -> roleplayContext?.projectMessages(source) ?: source },
         enableCacheReuse = true,
         subagentsDigestProvider = subagentsDigestProvider,
+        onArchive = onArchive,
+        constraints = constraints,
     )
     private var supplementIndex = initialSupplementIndex
 
@@ -184,10 +190,27 @@ internal class AgentLoop(
             var lastTextBlockIndex: Int? = null
             var lastTextBlockChars = 0
             val reasoningLengthBeforeRound = accumulatedReasoning.length
+            var overflowRecoveries = 0
             val completedRound = try {
-                modelRetry.complete(
+                var completed: AgentModelRetry.Result? = null
+                while (completed == null) {
+                    try {
+                val attempt = modelRetry.complete(
                     initialRound = round,
-                    request = ProviderRequest(config, requestMessages, roundTools, sessionId, purpose, pendingToolResultImages),
+                    request = ProviderRequest(
+                        config,
+                        (workingState?.appendTo(
+                            AssistantScreenContextProjection.project(
+                                roleplayContext?.projectMessages(messages) ?: messages.toList(),
+                            ),
+                        ) ?: AssistantScreenContextProjection.project(
+                            roleplayContext?.projectMessages(messages) ?: messages.toList(),
+                        )),
+                        roundTools,
+                        sessionId,
+                        purpose,
+                        pendingToolResultImages,
+                    ),
                     provider = provider,
                     controller = runController,
                     onEvent = { event ->
@@ -258,10 +281,27 @@ internal class AgentLoop(
                         }
                     },
                     discardAttemptReasoning = { accumulatedReasoning.setLength(reasoningLengthBeforeRound) },
-                ).also { response ->
-                    rejectContentFilter(response.response)
-                    if (purpose == ProviderRequestPurpose.CHAT) validateChatResponse(response.response)
+                )
+                rejectContentFilter(attempt.response)
+                if (purpose == ProviderRequestPurpose.CHAT) validateChatResponse(attempt.response)
+                completed = attempt
+                    } catch (failure: AgentModelFailure) {
+                        // 有界恢复：provider 报上下文超限时强制压缩一次再重发同一请求；仍失败就如实抛出。
+                        if (failure.code != "CONTEXT_OVERFLOW" ||
+                            failure.noReplay ||
+                            overflowRecoveries >= MAX_OVERFLOW_RECOVERIES ||
+                            SignedToolContext.hasPendingResponse(messages)
+                        ) {
+                            throw failure
+                        }
+                        overflowRecoveries++
+                        runController.throwIfCancelled()
+                        // 失败尝试的思考不进模型上下文，重发前丢掉。
+                        accumulatedReasoning.setLength(reasoningLengthBeforeRound)
+                        context.compact(force = true, triggerOverride = "overflow_recovery")
+                    }
                 }
+                completed
             } finally {
                 // 同一回合的重试仍需原始观察；整个回合结束后才移除截图。
                 clearPendingToolImages()
@@ -972,5 +1012,7 @@ internal class AgentLoop(
     companion object {
         private const val REPEAT_BREAKER_WARN_AT = 3
         private const val REPEAT_BREAKER_FORCE_WRAP_UP = 6
+        /** provider 报 CONTEXT_OVERFLOW 时最多强制压缩重发几次。 */
+        private const val MAX_OVERFLOW_RECOVERIES = 1
     }
 }

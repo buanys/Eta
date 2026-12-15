@@ -116,6 +116,21 @@ class AgentRuntimeWireTest {
                 ),
                 archiveId = "fold-2",
             ),
+            AgentEvent.ContextCompaction(
+                operationId = "provenance",
+                phase = "completed",
+                tokensBefore = 45_000,
+                archiveId = "fold-3",
+                coveredUserTurns = 4,
+                trigger = "provider_threshold",
+                windowTokens = 50_000,
+                windowSource = "config",
+                beforeSource = "provider",
+                afterSource = "unknown",
+                cutIndex = 12,
+                foldedMessages = 12,
+                retainedMessages = 3,
+            ),
         )) {
             val bundle = AgentRuntimeWire.eventToBundle(event)
             assertEquals(event.tokensBefore != null, bundle.containsKey("tokens_before"))

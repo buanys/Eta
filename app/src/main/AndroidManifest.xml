@@ -211,6 +211,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".agent.context.ContextArchiveDecayReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".agent.mcp.server.McpServerActionReceiver"
             android:exported="false" />
 

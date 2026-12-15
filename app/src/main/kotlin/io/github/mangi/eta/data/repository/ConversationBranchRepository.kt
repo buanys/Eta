@@ -102,6 +102,81 @@ internal object ConversationBranchRepository {
             dao.insertMessages(copies)
             after = page.last().sortIndex
         }
+        copyContextArchive(database, sourceId, branchId, retainedIds, now)
+    }
+
+    /**
+     * 分支把它覆盖到分支点的温层条目复制过去，覆盖了分支点之后轮次的条目整条丢弃——
+     * 宁可少了温层，也不能让分支读到它没有执行过的折叠内容。
+     */
+    private suspend fun copyContextArchive(
+        database: EtaDatabase,
+        sourceId: String,
+        branchId: String,
+        retainedIds: Set<String>,
+        now: Long,
+    ) {
+        val archiveDao = database.contextArchiveDao()
+        val entries = archiveDao.entriesForConversation(sourceId)
+        val keptEntries = entries.filter { entry ->
+            val turnIds = entry.coveredTurnIds.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            turnIds.isNotEmpty() && turnIds.all { it in retainedIds }
+        }
+        val episodeById = archiveDao.allEpisodes()
+            .filter { it.conversationId == sourceId }
+            .associateBy { it.id }
+        val keptEpisodes = keptEntries.mapNotNull { episodeById[it.episodeId] }.distinctBy { it.id }
+        val episodeRemap = keptEpisodes.associate { it.id to "episode-$branchId-${it.id}" }
+        if (keptEpisodes.isNotEmpty()) {
+            archiveDao.insertEpisodes(
+                keptEpisodes.map { episode ->
+                    episode.copy(
+                        id = episodeRemap.getValue(episode.id),
+                        conversationId = branchId,
+                        lastActivityAt = now,
+                    )
+                },
+            )
+        }
+        if (keptEntries.isNotEmpty()) {
+            fun remapped(id: String) = if (id.isBlank() || id !in retainedIds) "" else ConversationBranchBoundary.remapId(branchId, id)
+            archiveDao.insertEntries(
+                keptEntries.mapNotNull { entry ->
+                    val newEpisodeId = episodeRemap[entry.episodeId] ?: return@mapNotNull null
+                    entry.copy(
+                        id = "$branchId:${entry.archiveId}",
+                        conversationId = branchId,
+                        episodeId = newEpisodeId,
+                        sourceFirstMessageId = remapped(entry.sourceFirstMessageId),
+                        sourceLastMessageId = remapped(entry.sourceLastMessageId),
+                        coveredTurnIds = entry.coveredTurnIds.split(',').map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .joinToString(",") { ConversationBranchBoundary.remapId(branchId, it) },
+                        hitCount = 0,
+                        lastHitAt = null,
+                        createdAt = now,
+                    )
+                },
+            )
+        }
+        val activeConstraints = database.contextConstraintDao().activeFor(sourceId)
+        if (activeConstraints.isNotEmpty()) {
+            database.contextConstraintDao().insertAll(
+                activeConstraints.map { constraint ->
+                    constraint.copy(
+                        id = "constraint-$branchId-${constraint.id}",
+                        conversationId = branchId,
+                        sourceMessageId = if (constraint.sourceMessageId in retainedIds) {
+                            ConversationBranchBoundary.remapId(branchId, constraint.sourceMessageId)
+                        } else {
+                            constraint.sourceMessageId
+                        },
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                },
+            )
+        }
     }
 
     private fun decodeCheckpoint(

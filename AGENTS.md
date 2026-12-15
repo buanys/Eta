@@ -156,7 +156,7 @@ export JAVA_HOME="C:/Users/buan/eta-toolchain/jdk"
 
 ## 五、数据库
 
-当前版本 **37**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
+当前版本 **41**，迁移链（只列近几条，完整 30 级见 `EtaDatabase.kt`）：
 
 ```
 30 → 31   conversation_messages.sources_json（上游）
@@ -174,7 +174,14 @@ export JAVA_HOME="C:/Users/buan/eta-toolchain/jdk"
 > `MIGRATION_36_37` 用 `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` 判断加列，
 > 两条路径（老本地库缺 projects、上游库缺 usage/trace）各跑两遍均零结构变化。
 
-共 21 张表，`<6` 的老库走 `fallbackToDestructiveMigration` 直接清空（历史包袱，不是设计）。
+共 24 张表，`<6` 的老库走 `fallbackToDestructiveMigration` 直接清空（历史包袱，不是设计）。
+
+```
+37 → 38   上下文温层归档 context_episodes / context_archive_entries（FK 挂 conversations，级联删）
+38 → 39   显式约束账本 context_constraints（来源消息 id + 版本）
+39 → 40   温层条目补 source_first_message_id / source_last_message_id / generator_version
+40 → 41   温层条目补 covered_turn_ids（turn 身份）
+```
 
 **加表或加列前先看这条链**，版本号一旦被占用不能复用。曾经因为上游和本地同时占用 v31 出过一次事故，补偿迁移就是那次留下的。
 

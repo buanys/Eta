@@ -364,6 +364,7 @@ internal object AgentRuntimeWire {
         request.config.supportsTemperature?.let { putBoolean(KEY_SUPPORTS_TEMPERATURE, it) }
         request.config.reasoningReplayField?.let { putString(KEY_REASONING_REPLAY_FIELD, it) }
         putBoolean(KEY_AUTO_COMPACTION_ENABLED, request.config.autoCompactionEnabled)
+        putDouble("compaction_trigger_ratio", request.config.compactionTriggerRatio)
         AgentWireText.put(this, KEY_SYSTEM_PROMPT, request.config.systemPrompt, payloadDirectory)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
         putString(KEY_OPENAI_ENDPOINT_MODE, request.config.openAiEndpointMode)
@@ -514,6 +515,7 @@ internal object AgentRuntimeWire {
                     KEY_AUTO_COMPACTION_ENABLED,
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
                 ),
+                compactionTriggerRatio = bundle.getDouble("compaction_trigger_ratio", 0.85),
                 systemPrompt = if (readText) AgentWireText.read(bundle, KEY_SYSTEM_PROMPT).orEmpty() else "",
                 anthropicVersion = bundle.getString(KEY_ANTHROPIC_VERSION).orEmpty()
                     .ifBlank { io.github.mangi.eta.data.model.AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
@@ -786,6 +788,10 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "round_started")
                 putInt("round", event.round)
                 putInt("message_count", event.messageCount)
+                if (event.toolsHash.isNotBlank()) putString("tools_hash", event.toolsHash)
+                if (event.systemHash.isNotBlank()) putString("system_hash", event.systemHash)
+                if (event.historyHash.isNotBlank()) putString("history_hash", event.historyHash)
+                if (event.historyHeadHash.isNotBlank()) putString("history_head_hash", event.historyHeadHash)
             }
 
             is AgentEvent.ContextCompaction -> {
@@ -802,6 +808,23 @@ internal object AgentRuntimeWire {
                 if (event.coveredUserTurns > 0) {
                     putInt("compaction_covered_turns", event.coveredUserTurns)
                 }
+                if (event.trigger.isNotBlank()) putString("compaction_trigger", event.trigger)
+                event.windowTokens?.let { putInt("compaction_window_tokens", it) }
+                if (event.windowSource.isNotBlank()) putString("compaction_window_source", event.windowSource)
+                if (event.beforeSource.isNotBlank()) putString("compaction_before_source", event.beforeSource)
+                if (event.afterSource.isNotBlank()) putString("compaction_after_source", event.afterSource)
+                if (event.cutIndex >= 0) putInt("compaction_cut_index", event.cutIndex)
+                if (event.foldedMessages > 0) putInt("compaction_folded_messages", event.foldedMessages)
+                if (event.retainedMessages > 0) putInt("compaction_retained_messages", event.retainedMessages)
+                event.usableTokens?.let { putInt("compaction_usable_tokens", it) }
+                event.outputReserveTokens?.let { putInt("compaction_output_reserve", it) }
+                event.safetyMarginTokens?.let { putInt("compaction_safety_margin", it) }
+                event.toolOverheadTokens?.let { putInt("compaction_tool_overhead", it) }
+                if (event.sourceAttribution.isNotBlank()) {
+                    putString("compaction_source_attribution", event.sourceAttribution)
+                }
+                if (event.retries > 0) putInt("compaction_retries", event.retries)
+                if (event.checks.isNotBlank()) putString("compaction_checks", event.checks)
                 event.usage?.takeUnless { it.isEmpty }?.let { putTokenUsage(it, prefix = "compaction_usage_") }
             }
 
@@ -984,6 +1007,10 @@ internal object AgentRuntimeWire {
         "round_started" -> AgentEvent.RoundStarted(
             round = bundle.getInt("round"),
             messageCount = bundle.getInt("message_count"),
+            toolsHash = bundle.getString("tools_hash").orEmpty(),
+            systemHash = bundle.getString("system_hash").orEmpty(),
+            historyHash = bundle.getString("history_hash").orEmpty(),
+            historyHeadHash = bundle.getString("history_head_hash").orEmpty(),
         )
 
         "context_compaction" -> AgentEvent.ContextCompaction(
@@ -996,6 +1023,21 @@ internal object AgentRuntimeWire {
             archiveId = bundle.getString("compaction_archive_id").orEmpty(),
             summaryText = bundle.getString("compaction_summary").orEmpty(),
             coveredUserTurns = bundle.getInt("compaction_covered_turns", 0),
+            trigger = bundle.getString("compaction_trigger").orEmpty(),
+            windowTokens = bundle.optionalInt("compaction_window_tokens"),
+            windowSource = bundle.getString("compaction_window_source").orEmpty(),
+            beforeSource = bundle.getString("compaction_before_source").orEmpty(),
+            afterSource = bundle.getString("compaction_after_source").orEmpty(),
+            cutIndex = bundle.getInt("compaction_cut_index", -1),
+            foldedMessages = bundle.getInt("compaction_folded_messages", 0),
+            retainedMessages = bundle.getInt("compaction_retained_messages", 0),
+            usableTokens = bundle.optionalInt("compaction_usable_tokens"),
+            outputReserveTokens = bundle.optionalInt("compaction_output_reserve"),
+            safetyMarginTokens = bundle.optionalInt("compaction_safety_margin"),
+            toolOverheadTokens = bundle.optionalInt("compaction_tool_overhead"),
+            sourceAttribution = bundle.getString("compaction_source_attribution").orEmpty(),
+            retries = bundle.getInt("compaction_retries", 0),
+            checks = bundle.getString("compaction_checks").orEmpty(),
         )
         "model_retry_scheduled" -> AgentEvent.ModelRetryScheduled(
             round = bundle.getInt("round"),

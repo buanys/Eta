@@ -14,6 +14,8 @@ internal class AgentModelFailure(
     val retryable: Boolean,
     message: String,
     cause: Throwable? = null,
+    /** 已经触发了不可重放的外部副作用（如 hosted tool 已开始），失败时不得重新发送。 */
+    val noReplay: Boolean = false,
 ) : IllegalStateException(message, cause) {
     companion object {
         private val transientStatus = setOf(408, 429, 500, 502, 503, 504, 524, 529)

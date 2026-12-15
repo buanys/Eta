@@ -356,32 +356,30 @@ class AgentContextCompactionTest {
     }
 
     @Test
-    fun explicitOverflowFailsWithoutCompactionOrReplay() {
+    fun explicitOverflowTriggersOneBoundedCompactionRetry() {
         var normalRequests = 0
         var summaryRequests = 0
-        val failure = assertThrows(AgentModelExecutionException::class.java) {
-            AgentModelClient.complete(
-                config,
-                "继续",
-                AgentModelClient.ToolExecutor { error("不应执行工具") },
-                history = history(),
-                provider = provider { request, emit ->
-                    if (request.purpose == ProviderRequestPurpose.COMPACTION) {
-                        summaryRequests++
-                        response("之前的任务已完成。")
-                    } else if (normalRequests++ == 0) {
-                        emit(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, 0, "失败思考"))
-                        throw AgentModelFailure("CONTEXT_OVERFLOW", false, "fixture")
-                    } else {
-                        response("完成")
-                    }
-                },
-            )
-        }
-        assertEquals("CONTEXT_OVERFLOW", (failure.cause as AgentModelFailure).code)
-        assertEquals(1, normalRequests)
-        assertEquals(0, summaryRequests)
-        assertTrue(failure.transcript.isEmpty())
+        val result = AgentModelClient.complete(
+            config,
+            "继续",
+            AgentModelClient.ToolExecutor { error("不应执行工具") },
+            history = history(),
+            provider = provider { request, emit ->
+                if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                    summaryRequests++
+                    response("之前的任务已完成。")
+                } else if (normalRequests++ == 0) {
+                    emit(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, 0, "失败思考"))
+                    throw AgentModelFailure("CONTEXT_OVERFLOW", false, "fixture")
+                } else {
+                    response("完成")
+                }
+            },
+        )
+        assertEquals("超限后应压缩并重发一次", 2, normalRequests)
+        assertEquals(1, summaryRequests)
+        assertEquals("完成", result.content)
+        assertTrue("重发不能带上一次失败尝试的思考", !result.reasoningContent.contains("失败思考"))
     }
 
     @Test
@@ -637,6 +635,123 @@ class AgentContextCompactionTest {
         val compactToolNames = compactRequest.effectiveTools.map { it.name }
         assertTrue(AgentConversationToolCatalog.READ_HISTORY in compactToolNames)
         assertEquals(chatRequest.effectiveTools, compactRequest.effectiveTools)
+    }
+
+    @Test
+    fun compactionEventCarriesTriggerBudgetAndCutProvenance() {
+        val history = (1..8).flatMap { turn ->
+            listOf(
+                AgentModelClient.ConversationMessage("user", "第 $turn 个任务"),
+                AgentModelClient.ConversationMessage("assistant", "事实 $turn ".repeat(2200)),
+            )
+        }
+        val events = mutableListOf<AgentEvent>()
+        val snapshots = mutableListOf<AgentContextSnapshot>()
+        val result = AgentModelClient.complete(
+            config.copy(contextWindow = 50_000),
+            "最新请求必须保留",
+            AgentModelClient.ToolExecutor { error("不应执行工具") },
+            history = history,
+            provider = provider { request, emit ->
+                if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                    response("已完成前面的任务，继续处理最新请求。")
+                } else {
+                    emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 45_000)))
+                    response("完成最新请求")
+                }
+            },
+            onContextSnapshot = snapshots::add,
+            onEvent = events::add,
+        )
+        val completed = events.filterIsInstance<AgentEvent.ContextCompaction>()
+            .single { it.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED }
+        assertEquals("provider_threshold", completed.trigger)
+        assertEquals(50_000, completed.windowTokens)
+        assertEquals("config", completed.windowSource)
+        assertEquals("provider", completed.beforeSource)
+        assertEquals(45_000, completed.tokensBefore)
+        // 压缩后的真实用量只有下一次 provider 响应才知道，不能编一个数字。
+        assertNull(completed.tokensAfter)
+        assertEquals("unknown", completed.afterSource)
+        assertTrue(completed.cutIndex >= 0)
+        assertTrue(completed.foldedMessages > 0)
+        assertTrue(completed.retainedMessages > 0)
+        // 切点是折叠前缀的结束下标；折叠条数只能 ≤ 它（被保护的最新请求不算折叠）。
+        assertTrue(completed.cutIndex >= completed.foldedMessages)
+        assertTrue(completed.retainedMessages >= 1)
+        assertNotNull(completed.usableTokens)
+        assertNotNull(completed.safetyMarginTokens)
+        assertTrue(completed.sourceAttribution.contains("user="))
+        assertTrue(completed.sourceAttribution.contains("assistant="))
+        val rounds = events.filterIsInstance<AgentEvent.RoundStarted>()
+        assertTrue(rounds.isNotEmpty())
+        assertTrue(rounds.all { it.toolsHash.isNotBlank() && it.systemHash.isNotBlank() && it.historyHash.isNotBlank() })
+        assertEquals(rounds.first().systemHash, rounds.last().systemHash)
+        val meta = checkNotNull(checkNotNull(result.contextSnapshot).compaction)
+        assertEquals(completed.archiveId, meta.archiveId)
+        assertEquals(completed.cutIndex, meta.sourceEndIndex)
+        assertEquals(completed.coveredUserTurns, meta.coveredUserTurns)
+        assertEquals(1, meta.generatorVersion)
+        assertTrue(meta.coveredTurnIds.isNotBlank())
+        assertTrue(completed.checks.contains("net_reduction=ok"))
+        assertTrue(completed.checks.contains("constraints=none"))
+        assertTrue(meta.sourceFirstMessageId.isNotBlank())
+        assertTrue(meta.sourceLastMessageId.isNotBlank())
+        assertTrue(meta.isValid)
+    }
+
+    @Test
+    fun manualCompactionWithoutObservedUsageLabelsUnknownSources() {
+        val events = mutableListOf<AgentEvent>()
+        AgentModelClient.complete(
+            config,
+            "",
+            AgentModelClient.ToolExecutor { error("不应执行工具") },
+            history = history(),
+            compactOnly = true,
+            provider = provider { request, _ ->
+                assertEquals(ProviderRequestPurpose.COMPACTION, request.purpose)
+                response("历史工作已完成，保留后续问题。")
+            },
+            onEvent = events::add,
+        )
+        val completed = events.filterIsInstance<AgentEvent.ContextCompaction>()
+            .single { it.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED }
+        assertEquals("manual", completed.trigger)
+        assertNull(completed.tokensBefore)
+        assertEquals("unknown", completed.beforeSource)
+        assertEquals("config", completed.windowSource)
+        assertEquals("unknown", completed.afterSource)
+    }
+
+    @Test
+    fun invalidCompactionMetadataIsDroppedWithoutLosingMessages() {
+        val messages = listOf(AgentModelClient.ConversationMessage("user", "保留这条"))
+        val valid = AgentContextSnapshot(
+            operationId = "op",
+            messages = messages,
+            compaction = AgentCompactionSourceMeta(
+                archiveId = "fold-1",
+                sourceEndIndex = 3,
+                foldedMessages = 3,
+                retainedMessages = 2,
+                coveredUserTurns = 2,
+                summaryThroughUserTurn = 2,
+            ),
+        )
+        assertEquals(valid, AgentContextSnapshot.decode(valid.encode()))
+
+        for (meta in listOf(
+            AgentCompactionSourceMeta(),
+            AgentCompactionSourceMeta(archiveId = "fold-1", sourceEndIndex = -1),
+            AgentCompactionSourceMeta(archiveId = "fold-1", coveredUserTurns = 5, summaryThroughUserTurn = 2),
+            AgentCompactionSourceMeta(archiveId = "fold-1", generatorVersion = 99),
+        )) {
+            val broken = valid.copy(compaction = meta)
+            val decoded = checkNotNull(AgentContextSnapshot.decode(broken.encode()))
+            assertNull(decoded.compaction)
+            assertEquals(messages, decoded.messages)
+        }
     }
 
     private fun history() = (1..6).flatMap { turn ->

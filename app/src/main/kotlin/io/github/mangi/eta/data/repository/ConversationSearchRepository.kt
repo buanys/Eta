@@ -20,8 +20,13 @@ internal object ConversationSearchRepository {
         val database = EtaDatabase.get(context.applicationContext)
         database.withTransaction {
             val dao = database.conversationDao()
+            // 温层归档里的摘要也能被搜到：它已经不在 conversation_messages 的正文流里，
+            // 但仍是用户会话内容的一部分。
+            val archiveHits = database.contextArchiveDao()
+                .searchBySummary(query, null, ARCHIVE_SEARCH_LIMIT)
+                .mapTo(mutableSetOf()) { it.conversationId }
             // 引用与分块共享读快照；内存仅保留当前块和跨块匹配所需的后缀。
-            searchMessageStreams(dao, query) + dao.searchSystemNotices(matchingNoticeCodes)
+            searchMessageStreams(dao, query) + dao.searchSystemNotices(matchingNoticeCodes) + archiveHits
         }
     }
 
@@ -70,4 +75,5 @@ internal object ConversationSearchRepository {
     }
 
     private val textMessageTypes = setOf("user", "assistant", "thinking", "tool")
+    private const val ARCHIVE_SEARCH_LIMIT = 200
 }

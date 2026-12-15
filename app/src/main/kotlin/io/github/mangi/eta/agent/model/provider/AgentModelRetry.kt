@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.core.trace.PrefixFingerprint
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
 
@@ -24,7 +26,7 @@ internal class AgentModelRetry(
         var retries = 0
         while (true) {
             controller.throwIfCancelled()
-            onEvent(AgentEvent.RoundStarted(round, request.messages.size))
+            onEvent(roundStarted(round, request))
             var hostedToolStarted = false
             var callbackFailed = false
             try {
@@ -43,7 +45,7 @@ internal class AgentModelRetry(
                 if (callbackFailed || Thread.currentThread().isInterrupted) throw failure
                 val classified = AgentModelFailure.transport(failure) ?: throw failure
                 if (hostedToolStarted) throw AgentModelFailure(
-                    classified.code, false, classified.message.orEmpty(), classified,
+                    classified.code, false, classified.message.orEmpty(), classified, noReplay = true,
                 )
                 if (!classified.retryable) throw classified
                 if (retries == MAX_RETRIES) {
@@ -63,6 +65,33 @@ internal class AgentModelRetry(
                 round += 1
             }
         }
+    }
+
+    /**
+     * 每次请求前算一次本地前缀指纹，与 provider 报告的缓存命中分开记录：
+     * 指纹只说明本地纳入哈希的字节是否相同，不能证明服务端命中了缓存。
+     */
+    private fun roundStarted(round: Int, request: ProviderRequest): AgentEvent.RoundStarted {
+        val messages = request.messages
+        val system = messages.filterIsInstance<AgentMessage.System>()
+        val history = messages.filterNot { it is AgentMessage.System }
+        val parts = PrefixFingerprint.ofText(
+            toolsBlob = request.effectiveTools.joinToString("\n") { it.toOpenAiToolJson().toString() },
+            systemBlob = system.joinToString("\n") { it.toString() },
+            historyBlob = history.joinToString("\n") { it.toString() },
+            historyHeadBlob = history.dropLast(1).joinToString("\n") { it.toString() },
+            systemMessages = system.size,
+            historyMessages = history.size,
+            toolCount = request.effectiveTools.size,
+        )
+        return AgentEvent.RoundStarted(
+            round = round,
+            messageCount = messages.size,
+            toolsHash = parts.tools,
+            systemHash = parts.system,
+            historyHash = parts.history,
+            historyHeadHash = parts.historyHead,
+        )
     }
 
     companion object {

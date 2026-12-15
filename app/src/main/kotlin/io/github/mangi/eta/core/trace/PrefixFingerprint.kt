@@ -59,6 +59,28 @@ object PrefixFingerprint {
         )
     }
 
+    /**
+     * 文本重载：只有强类型消息与工具定义、没有 wire JSON 时用（例如循环里发请求前）。
+     * 分桶规则与 [of] 一致：system 段、历史段，最后一条消息不算已存在前缀。
+     */
+    fun ofText(
+        toolsBlob: String,
+        systemBlob: String,
+        historyBlob: String,
+        historyHeadBlob: String,
+        systemMessages: Int,
+        historyMessages: Int,
+        toolCount: Int = 0,
+    ): Parts = Parts(
+        tools = hash(toolsBlob),
+        system = hash(systemBlob),
+        history = hash(historyBlob),
+        historyHead = hash(historyHeadBlob),
+        toolCount = toolCount,
+        systemMessages = systemMessages,
+        historyMessages = historyMessages,
+    )
+
     private fun hash(value: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray())

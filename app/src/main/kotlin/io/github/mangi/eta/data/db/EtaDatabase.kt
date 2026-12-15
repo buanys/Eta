@@ -32,8 +32,11 @@ import androidx.room.migration.Migration
         UsageEventEntity::class,
         TraceSpanEntity::class,
         TraceGoldenPathEntity::class,
+        ContextEpisodeEntity::class,
+        ContextArchiveEntryEntity::class,
+        ContextConstraintEntity::class,
     ],
-    version = 37,
+    version = 41,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -48,6 +51,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun subagentSessionDao(): SubagentSessionDao
     abstract fun usageEventDao(): UsageEventDao
     abstract fun traceDao(): TraceDao
+    abstract fun contextArchiveDao(): ContextArchiveDao
+    abstract fun contextConstraintDao(): ContextConstraintDao
 
     companion object {
         @Volatile
@@ -92,6 +97,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_34_35,
                         MIGRATION_35_36,
                         MIGRATION_36_37,
+                        MIGRATION_37_38,
+                        MIGRATION_38_39,
+                        MIGRATION_39_40,
+                        MIGRATION_40_41,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -403,6 +412,116 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     "feature TEXT NOT NULL PRIMARY KEY, " +
                     "span_names_json TEXT NOT NULL, " +
                     "updated_at_ms INTEGER NOT NULL)"
+            )
+        }
+
+        /**
+         * v37 → v38：上下文温层归档。
+         *
+         * 两张表都挂在 conversations 的 FK CASCADE 下，删会话连归档一起删；另外仓储层会显式再清一遍，
+         * 防止旧库外键没启用时留残。索引名必须与 Room 生成的一致，否则打开库时会校验失败。
+         */
+        internal val MIGRATION_37_38 = Migration(37, 38) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS context_episodes (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "status TEXT NOT NULL, " +
+                    "opened_at INTEGER NOT NULL, " +
+                    "last_activity_at INTEGER NOT NULL, " +
+                    "closed_at INTEGER, " +
+                    "close_reason TEXT, " +
+                    "FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_episodes_conversation_id " +
+                    "ON context_episodes (conversation_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_episodes_conversation_id_status " +
+                    "ON context_episodes (conversation_id, status)"
+            )
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS context_archive_entries (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "episode_id TEXT NOT NULL, " +
+                    "archive_id TEXT NOT NULL, " +
+                    "summary TEXT NOT NULL, " +
+                    "cursor_start INTEGER NOT NULL, " +
+                    "cursor_end INTEGER NOT NULL, " +
+                    "covered_user_turns INTEGER NOT NULL, " +
+                    "source_message_count INTEGER NOT NULL, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "last_hit_at INTEGER, " +
+                    "hit_count INTEGER NOT NULL, " +
+                    "strength REAL NOT NULL, " +
+                    "status TEXT NOT NULL, " +
+                    "pinned INTEGER NOT NULL, " +
+                    "retention_until INTEGER, " +
+                    "FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE, " +
+                    "FOREIGN KEY(episode_id) REFERENCES context_episodes(id) ON DELETE CASCADE)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_archive_entries_conversation_id " +
+                    "ON context_archive_entries (conversation_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_archive_entries_episode_id " +
+                    "ON context_archive_entries (episode_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_archive_entries_archive_id " +
+                    "ON context_archive_entries (archive_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_archive_entries_status " +
+                    "ON context_archive_entries (status)"
+            )
+        }
+
+        /** v38 → v39：显式约束账本。FK 挂在 conversations 上，删会话一并清。 */
+        internal val MIGRATION_38_39 = Migration(38, 39) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS context_constraints (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "text TEXT NOT NULL, " +
+                    "source_message_id TEXT NOT NULL, " +
+                    "source_kind TEXT NOT NULL, " +
+                    "version INTEGER NOT NULL, " +
+                    "active INTEGER NOT NULL, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL, " +
+                    "FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_constraints_conversation_id " +
+                    "ON context_constraints (conversation_id)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_context_constraints_conversation_id_active " +
+                    "ON context_constraints (conversation_id, active)"
+            )
+        }
+
+        /** v39 → v40：温层条目补来源消息 id 与生成器版本；旧条目取默认值。 */
+        internal val MIGRATION_39_40 = Migration(39, 40) { database ->
+            database.execSQL(
+                "ALTER TABLE context_archive_entries ADD COLUMN source_first_message_id TEXT NOT NULL DEFAULT ''",
+            )
+            database.execSQL(
+                "ALTER TABLE context_archive_entries ADD COLUMN source_last_message_id TEXT NOT NULL DEFAULT ''",
+            )
+            database.execSQL(
+                "ALTER TABLE context_archive_entries ADD COLUMN generator_version INTEGER NOT NULL DEFAULT 1",
+            )
+        }
+
+        /** v40 → v41：turn 身份（折叠覆盖的用户轮次消息 id）。 */
+        internal val MIGRATION_40_41 = Migration(40, 41) { database ->
+            database.execSQL(
+                "ALTER TABLE context_archive_entries ADD COLUMN covered_turn_ids TEXT NOT NULL DEFAULT ''",
             )
         }
 

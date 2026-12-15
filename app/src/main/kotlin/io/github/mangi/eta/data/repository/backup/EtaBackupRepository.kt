@@ -59,6 +59,10 @@ internal data class EtaBackupDocument(
     val memoryEngineDb: String = "",
     val roleplay: CharacterBackupData? = null,
     val projects: List<ProjectEntity> = emptyList(),
+    /** 上下文温层归档、episode 与显式约束账本；旧备份没有这三项时默认为空。 */
+    val contextEpisodes: List<io.github.mangi.eta.data.db.ContextEpisodeEntity> = emptyList(),
+    val contextArchiveEntries: List<io.github.mangi.eta.data.db.ContextArchiveEntryEntity> = emptyList(),
+    val contextConstraints: List<io.github.mangi.eta.data.db.ContextConstraintEntity> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "eta-backup"
@@ -145,6 +149,24 @@ internal object EtaBackupRepository {
                         writer.record(ConversationContextCheckpointEntity.serializer(), dao.restoreCheckpoint(raw))
                     }
                     writer.endArray()
+                    phase = "export_context_archive"
+                    val archiveDao = database.contextArchiveDao()
+                    val constraintDao = database.contextConstraintDao()
+                    writer.value(
+                        "contextEpisodes",
+                        ListSerializer(io.github.mangi.eta.data.db.ContextEpisodeEntity.serializer()),
+                        archiveDao.allEpisodes(),
+                    )
+                    writer.value(
+                        "contextArchiveEntries",
+                        ListSerializer(io.github.mangi.eta.data.db.ContextArchiveEntryEntity.serializer()),
+                        archiveDao.allEntries(),
+                    )
+                    writer.value(
+                        "contextConstraints",
+                        ListSerializer(io.github.mangi.eta.data.db.ContextConstraintEntity.serializer()),
+                        constraintDao.all(),
+                    )
                     phase = "export_roleplay"
                     val roleplay = CharacterBackupTransfer.snapshot(appContext, boundAvatars)
                     writer.value("roleplay", CharacterBackupData.serializer().nullable, roleplay)
@@ -227,6 +249,25 @@ internal object EtaBackupRepository {
                                 dao.insertContextCheckpoints(listOf(it))
                             }
                             document.conversationState?.let { dao.insertState(it) }
+                            phase = "restore_context_archive"
+                            val archiveDao = database.contextArchiveDao()
+                            val constraintDao = database.contextConstraintDao()
+                            // 显式清空，防止旧库外键没启用时残留；再按存在性过滤后按 FK 顺序写回。
+                            archiveDao.deleteAllEntries()
+                            archiveDao.deleteAllEpisodes()
+                            constraintDao.deleteAll()
+                            val restoredConversationIds = document.conversations.mapTo(mutableSetOf()) { it.id }
+                            val episodes = document.contextEpisodes.filter { it.conversationId in restoredConversationIds }
+                            archiveDao.insertEpisodes(episodes)
+                            val restoredEpisodeIds = episodes.mapTo(mutableSetOf()) { it.id }
+                            archiveDao.insertEntries(
+                                document.contextArchiveEntries.filter {
+                                    it.conversationId in restoredConversationIds && it.episodeId in restoredEpisodeIds
+                                },
+                            )
+                            constraintDao.insertAll(
+                                document.contextConstraints.filter { it.conversationId in restoredConversationIds },
+                            )
                             phase = "restore_roleplay"
                             document.roleplay?.let { roleplay ->
                                 database.characterDao().replaceAll(

@@ -2,6 +2,9 @@ package io.github.mangi.eta
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.context.ContextArchiveDecay
+import io.github.mangi.eta.agent.context.ContextArchiveMaintenance
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.voice.asr.SpeechOssUpload
@@ -67,6 +70,18 @@ internal class AppContainer(
         applicationScope.launch {
             runCatching { TraceRepository(EtaDatabase.get(appContext)).settleStale() }
         }
+        // 上下文温层归档的衰减：启动时跑一次即可，不新开闹钟——本机没有可靠的后台宿主，
+        // 硬造一个周期任务只会跟定时任务抢 Doze 配额。降级是软操作，漏跑几次不会丢正文。
+        applicationScope.launch {
+            runCatching {
+                ContextArchiveMaintenance.run(
+                    context = appContext,
+                    policy = io.github.mangi.eta.agent.context.ContextArchivePolicyPrefs.fromPrefs(),
+                )
+            }
+        }
+        // 周期衰减：每半天一次。非精确闹钟，Doze 可推迟；衰减本身软降级且幂等。
+        runCatching { io.github.mangi.eta.agent.context.ContextArchiveDecayAlarmScheduler.schedule(appContext) }
 
         scheduleBackgroundWarmup()
     }

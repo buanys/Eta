@@ -12,6 +12,9 @@ import java.util.Locale
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentArchiveToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentConstraintToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentWorkingStateToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -36,6 +39,9 @@ internal class AgentTraceFormatter {
         return when (toolCall.name) {
             BROWSER_TOOL_NAME -> summarizeBrowserArguments(toolCall.argumentsJson)
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
+            AgentArchiveToolCatalog.SEARCH_ARCHIVE -> "检索上下文归档"
+            AgentConstraintToolCatalog.CONSTRAINT -> "管理显式约束"
+            AgentWorkingStateToolCatalog.WORKING_STATE -> "更新任务状态卡"
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)
             "open_uri" -> summarizeOpenUriArguments(toolCall.argumentsJson)
             in AgentTerminalToolCatalog.names -> summarizeTerminalArguments(toolCall.name, toolCall.argumentsJson)

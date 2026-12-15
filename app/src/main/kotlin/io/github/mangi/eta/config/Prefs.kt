@@ -51,6 +51,23 @@ internal object Prefs {
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
         const val AGENT_RUNTIME_CONFIG_JSON = "agent_runtime_config_json"
         const val AGENT_DISABLED_TOOLS_JSON = "agent_disabled_tools_json"
+        /** 上下文温层归档的衰减/遗忘开关；关闭后只保留条目，不做任何降级。 */
+        const val AGENT_CONTEXT_ARCHIVE_DECAY_ENABLED = "agent_context_archive_decay_enabled"
+        /** 衰减半衰期（天）。 */
+        const val AGENT_CONTEXT_ARCHIVE_HALF_LIFE_DAYS = "agent_context_archive_half_life_days"
+        /** 温层条目保留天数；0 表示不按时间清理。 */
+        const val AGENT_CONTEXT_ARCHIVE_RETENTION_DAYS = "agent_context_archive_retention_days"
+        /** 多久没命中才允许 prune（天）。 */
+        const val AGENT_CONTEXT_ARCHIVE_PRUNE_IDLE_DAYS = "agent_context_archive_prune_idle_days"
+        /** 自动压缩触发线百分比（占用/窗口）。 */
+        const val AGENT_AUTO_COMPACTION_TRIGGER_PERCENT = "agent_auto_compaction_trigger_percent"
+
+        val INT_DEFAULTS: Map<String, Int> = mapOf(
+            AGENT_CONTEXT_ARCHIVE_HALF_LIFE_DAYS to 30,
+            AGENT_CONTEXT_ARCHIVE_RETENTION_DAYS to 0,
+            AGENT_CONTEXT_ARCHIVE_PRUNE_IDLE_DAYS to 120,
+            AGENT_AUTO_COMPACTION_TRIGGER_PERCENT to 85,
+        )
 
         /** 全部布尔开关及其默认值。 */
         val BOOLEAN_DEFAULTS: Map<String, Boolean> = mapOf(
@@ -67,6 +84,7 @@ internal object Prefs {
             AGENT_SUBAGENT_ENABLED to true,
             AGENT_VIRTUAL_DISPLAY_ENABLED to true,
             AGENT_KEEP_SCREEN_ON_ENABLED to true,
+            AGENT_CONTEXT_ARCHIVE_DECAY_ENABLED to true,
         )
 
         /** 由 Eta Runtime 最终裁决、不要求 Xposed 框架在线的开关。 */
@@ -80,6 +98,11 @@ internal object Prefs {
             AGENT_SUBAGENT_ENABLED,
             AGENT_VIRTUAL_DISPLAY_ENABLED,
             AGENT_KEEP_SCREEN_ON_ENABLED,
+            AGENT_CONTEXT_ARCHIVE_DECAY_ENABLED,
+            AGENT_CONTEXT_ARCHIVE_HALF_LIFE_DAYS,
+            AGENT_CONTEXT_ARCHIVE_RETENTION_DAYS,
+            AGENT_CONTEXT_ARCHIVE_PRUNE_IDLE_DAYS,
+            AGENT_AUTO_COMPACTION_TRIGGER_PERCENT,
         )
     }
 
@@ -128,6 +151,21 @@ internal object Prefs {
         val preferences = if (key in Keys.LOCAL_AGENT_KEYS) localAgent ?: remote else remote
         return preferences?.getBoolean(key, default) ?: default
     }
+
+    /** 读取整数配置；remote/local 都不可用时回落各自默认值。 */
+    fun getInt(key: String): Int {
+        val default = Keys.INT_DEFAULTS[key] ?: 0
+        val preferences = if (key in Keys.LOCAL_AGENT_KEYS) localAgent ?: remote else remote
+        return runCatching { preferences?.getInt(key, default) }.getOrNull() ?: default
+    }
+
+    /** 写入本地整数配置（仅 App 进程；remote 只读）。 */
+    fun setInt(key: String, value: Int) {
+        runCatching { localAgent?.edit()?.putInt(key, value)?.apply() }
+    }
+
+    fun compactionTriggerRatio(): Double =
+        getInt(Keys.AGENT_AUTO_COMPACTION_TRIGGER_PERCENT).coerceIn(50, 99) / 100.0
 
     fun getString(key: String): String {
         return remote?.getString(key, "") ?: ""

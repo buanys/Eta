@@ -2,7 +2,10 @@ package io.github.mangi.eta.agent.tool
 
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.model.catalog.AgentArchiveToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentConstraintToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentWorkingStateToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
@@ -42,6 +45,9 @@ internal object AgentToolRequirements {
             "get_current_location", "get_device_environment",
             "memory_search", "memory_add", "memory_update", "memory_forget", "memory_confirm",
             "memory_remind",
+            AgentArchiveToolCatalog.SEARCH_ARCHIVE,
+            AgentConstraintToolCatalog.CONSTRAINT,
+            AgentWorkingStateToolCatalog.WORKING_STATE,
             "character_memory_get", "character_memory_write",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",

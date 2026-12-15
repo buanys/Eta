@@ -6,7 +6,13 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentCompactionArchive
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentArchiveToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentConstraintToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentWorkingStateToolCatalog
+import io.github.mangi.eta.agent.context.ContextArchiveTool
+import io.github.mangi.eta.agent.context.ContextConstraintTool
 import io.github.mangi.eta.agent.tool.chat.ConversationHistoryTool
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -55,6 +61,7 @@ import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.archive.AgentRunArchiveStore
 import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointRecorder
 import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointStore
+import io.github.mangi.eta.agent.runtime.archive.ContextArchiveRecorder
 import io.github.mangi.eta.agent.runtime.archive.recoveryProjection
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
@@ -312,6 +319,20 @@ internal class AgentRuntimeRunExecutor(
             toolsBinding = runController.register(routingExecutor::close)
             timing.preparationFinished(skillContext.installedSkills.size)
             // 手动压缩复用主会话工具目录以保持 Provider 前缀缓存，必须暴露与 OP_CHAT 一致的 conversation_history。
+            val constraintTool = if (supportsHistoryTool(request.operation) && conversationId != null) {
+                ContextConstraintTool(
+                    appContext = appContext,
+                    conversationId = conversationId,
+                    sourceMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
+                )
+            } else {
+                null
+            }
+            val archiveTool = if (supportsHistoryTool(request.operation)) {
+                conversationId?.let { id -> ContextArchiveTool(appContext, id) }
+            } else {
+                null
+            }
             val historyTool = if (supportsHistoryTool(request.operation)) {
                 val id = conversationId
                 if (id != null) {
@@ -354,10 +375,24 @@ internal class AgentRuntimeRunExecutor(
                 },
                 runController = runController,
             )
+            // 任务状态卡：每次运行一个 owner；系统只填确定性的当前目标与来源消息。
+            val workingState = io.github.mangi.eta.agent.context.AgentWorkingStateStore().also { store ->
+                if (request.operation != AgentRuntimeWire.OP_COMPACT &&
+                    request.operation != AgentRuntimeWire.OP_REWRITE_REPLY
+                ) {
+                    store.observeUserPrompt(
+                        request.prompt,
+                        uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
+                    )
+                }
+            }
+            val workingStateTool = io.github.mangi.eta.agent.context.ContextWorkingStateTool(workingState)
             val runTools = buildRunTools(
                 mcpTools = mcpTools,
                 subagentAllowed = subagentAllowed(),
                 includeHistoryTool = historyTool != null,
+                includeConstraintTool = constraintTool != null,
+                includeWorkingStateTool = true,
                 includeCharacterMemoryTools = characterMemoryTools != null && memoryEnabled,
                 includeScheduledManageTool = scheduledRunContext == null &&
                     supportsHistoryTool(request.operation),
@@ -520,6 +555,12 @@ internal class AgentRuntimeRunExecutor(
                     }
                 } else if (call.name == AgentConversationToolCatalog.READ_HISTORY && historyTool != null) {
                     historyTool.execute(call)
+                } else if (call.name == AgentArchiveToolCatalog.SEARCH_ARCHIVE && archiveTool != null) {
+                    archiveTool.execute(call)
+                } else if (call.name == AgentConstraintToolCatalog.CONSTRAINT && constraintTool != null) {
+                    constraintTool.execute(call)
+                } else if (call.name == AgentWorkingStateToolCatalog.WORKING_STATE && workingStateTool != null) {
+                    workingStateTool.execute(call)
                 } else if (call.name in CharacterMemoryTools.NAMES && characterMemoryTools != null) {
                     if (!Prefs.isToolEnabled(call.name)) {
                         AgentModelClient.ToolResult(
@@ -545,6 +586,23 @@ internal class AgentRuntimeRunExecutor(
             } else {
                 io.github.mangi.eta.agent.memory.MemlocalMemoryBridge
                     .composePrompt(appContext, request.prompt)
+            }
+            // 显式约束账本：与有损摘要分离的受信任投影来源。压缩和改写回复不注入。
+            val explicitConstraints = if (
+                request.operation == AgentRuntimeWire.OP_COMPACT ||
+                request.operation == AgentRuntimeWire.OP_REWRITE_REPLY
+            ) {
+                emptyList()
+            } else {
+                conversationId?.takeIf { it.isNotBlank() }?.let { id ->
+                    runCatching {
+                        runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                            io.github.mangi.eta.data.repository.ContextConstraintRepository(
+                                EtaDatabase.get(appContext.applicationContext).contextConstraintDao(),
+                            ).activeTexts(id)
+                        }
+                    }.getOrDefault(emptyList())
+                } ?: emptyList()
             }
             memoryRecall?.takeIf { it.count > 0 }?.let { recall ->
                 val recallCallId = "memory-recall-${request.runId}"
@@ -582,6 +640,7 @@ internal class AgentRuntimeRunExecutor(
                     checkpointRecorder,
                 )
             }
+            applyEpisodeSignal(conversationId, io.github.mangi.eta.agent.context.AgentEpisodePolicy.Signal.USER_CONTINUES)
             val completedResponse = AgentModelClient.complete(
                 config = request.config,
                 sessionId = request.effectiveModelSessionId,
@@ -601,9 +660,17 @@ internal class AgentRuntimeRunExecutor(
                     AgentRunCheckpointStore.saveTranscript(appContext, request.runId, transcript)
                     session.updateTranscript(transcript)
                 },
+                onArchive = { archive ->
+                    ContextArchiveRecorder.record(appContext, conversationId, archive)
+                },
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                 // 召回块上面已算好并发了事件：系统提示与历史不动，缓存断点只落在最后这条用户消息。
-                prompt = memoryRecall?.prompt ?: request.prompt,
+                prompt = io.github.mangi.eta.agent.context.ContextConstraintProjection.prepend(
+                    memoryRecall?.prompt ?: request.prompt,
+                    explicitConstraints,
+                ),
+                constraints = explicitConstraints,
+                workingState = workingState,
                 assistantScreenContext = request.assistantScreenContext,
                 extraSystemContext = extraSystemContext,
                 deviceProfile = deviceProfile,
@@ -652,6 +719,15 @@ internal class AgentRuntimeRunExecutor(
             } else {
                 throwable.message ?: throwable.javaClass.simpleName
             }
+            applyEpisodeSignal(
+                request.handoff
+                    ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
+                    ?.let { AgentUiHandoffPayload.from(it.payload) }?.conversationId
+                    ?.takeIf { it.isNotBlank() },
+                if (cancelled) io.github.mangi.eta.agent.context.AgentEpisodePolicy.Signal.RUN_CANCELLED
+                else io.github.mangi.eta.agent.context.AgentEpisodePolicy.Signal.RUN_FAILED,
+                if (cancelled) "cancelled" else "failed",
+            )
             if (cancelled) {
                 AndroidAgentLogger.info("Agent runtime stopped")
             } else {
@@ -803,6 +879,8 @@ internal class AgentRuntimeRunExecutor(
             mcpTools: JSONArray,
             subagentAllowed: Boolean,
             includeHistoryTool: Boolean,
+            includeConstraintTool: Boolean = false,
+            includeWorkingStateTool: Boolean = false,
             includeCharacterMemoryTools: Boolean,
             isToolEnabled: (String) -> Boolean = Prefs::isToolEnabled,
             includeScheduledManageTool: Boolean = false,
@@ -811,7 +889,12 @@ internal class AgentRuntimeRunExecutor(
             pluginSnapshot: PluginRunSnapshot? = null,
         ): JSONArray = JSONArray(mcpTools.toString()).also { tools ->
             if (subagentAllowed) AgentSubagentToolCatalog.appendSchemas(tools)
-            if (includeHistoryTool) tools.put(AgentConversationToolCatalog.schema())
+            if (includeHistoryTool) {
+                tools.put(AgentConversationToolCatalog.schema())
+                tools.put(AgentArchiveToolCatalog.schema())
+            }
+            if (includeConstraintTool) tools.put(AgentConstraintToolCatalog.schema())
+            if (includeWorkingStateTool) tools.put(AgentWorkingStateToolCatalog.schema())
             if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools)
             if (includeScheduledSelfRunTools) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
             if (includeImageGenTool) ImageGenToolCatalog.appendTo(tools)
@@ -825,6 +908,21 @@ internal class AgentRuntimeRunExecutor(
                         tools.put(schema)
                     }
                 }
+            }
+        }
+    }
+
+    private fun applyEpisodeSignal(
+        conversationId: String?,
+        signal: io.github.mangi.eta.agent.context.AgentEpisodePolicy.Signal,
+        reason: String? = null,
+    ) {
+        if (conversationId.isNullOrBlank()) return
+        runCatching {
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                io.github.mangi.eta.data.repository.ContextArchiveRepository(
+                    io.github.mangi.eta.data.db.EtaDatabase.get(appContext).contextArchiveDao(),
+                ).applySignal(conversationId, signal, reason)
             }
         }
     }

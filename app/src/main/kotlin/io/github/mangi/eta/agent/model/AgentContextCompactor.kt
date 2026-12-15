@@ -30,6 +30,24 @@ internal class AgentContextCompactor(
         val summaryText: String,
         val usage: AgentTokenUsage?,
         val llmMs: Long,
+        /** 活动历史内的切点（不含 system 前缀）；切点之前的消息全部折入摘要。 */
+        val sourceEndIndex: Int,
+        /** 折入摘要的活动消息条数。 */
+        val foldedMessages: Int,
+        /** 切点之后原样保留的活动消息条数（含被保护的最新用户请求）。 */
+        val retainedMessages: Int,
+        val summaryThroughUserTurn: Int,
+        /** 折叠前缀的成分归因：各类消息各有多少条。 */
+        val sourceAttribution: String,
+        /** 本次压缩因摘要不缩而重试了几次（0 表示一次成功）。 */
+        val retries: Int = 0,
+        /** 折叠源里首尾两条带 messageId 的消息。 */
+        val sourceFirstMessageId: String = "",
+        val sourceLastMessageId: String = "",
+        /** 摘要格式/生成器版本。 */
+        val generatorVersion: Int = GENERATOR_VERSION,
+        /** 折叠前缀里真实用户轮次的消息 id（逗号分隔），作为 turn 身份。 */
+        val coveredTurnIds: String = "",
     )
 
     fun compact(
@@ -105,16 +123,20 @@ internal class AgentContextCompactor(
             null
         }
 
-        val summaryResult = AgentContextSummarizer(
-            config = config,
-            provider = provider,
-            controller = controller,
-            roleplay = roleplay,
-            mainPrefixMessages = mainPrefixMessages,
-            mainTools = mainTools,
-            mainSessionId = mainSessionId,
-            hasProtectedUser = protectedUser != null,
-        ).summarizeWithUsage(safe)
+        var attempts = 0
+        var lastFailure: AgentModelFailure? = null
+        while (true) {
+            attempts++
+            val summaryResult = AgentContextSummarizer(
+                config = config,
+                provider = provider,
+                controller = controller,
+                roleplay = roleplay,
+                mainPrefixMessages = mainPrefixMessages,
+                mainTools = mainTools,
+                mainSessionId = mainSessionId,
+                hasProtectedUser = protectedUser != null,
+            ).summarizeWithUsage(safe)
 
         val previousSummaries = foldedSlice.mapNotNull { (it as? AgentMessage.Assistant)?.summaryMeta }
         val maxExistingArchiveSeq = previousSummaries.maxOfOrNull { meta ->
@@ -149,6 +171,7 @@ internal class AgentContextCompactor(
             }
         }
 
+        val summaryThroughUserTurn = covered + if (protectedUser != null) 1 else 0
         val result = buildList {
             for (index in 0 until systemCount) add(messages[index])
             add(
@@ -157,7 +180,7 @@ internal class AgentContextCompactor(
                     summaryMeta = AgentCompactionSummaryMeta(
                         archiveId = archiveId,
                         compactedUserTurns = covered,
-                        summaryThroughUserTurn = covered + if (protectedUser != null) 1 else 0,
+                        summaryThroughUserTurn = summaryThroughUserTurn,
                     ),
                 ),
             )
@@ -177,10 +200,13 @@ internal class AgentContextCompactor(
         }
 
         if (estimatedContextSize(result) >= estimatedContextSize(messages)) {
-            throw failure(
+            // 有界重试：换一份摘要再试一次；仍不缩就失败，绝不无限循环。
+            lastFailure = failure(
                 "CONTEXT_NO_REDUCTION",
                 AppStrings.get(R.string.compactor_err_no_reduction, "摘要未能缩小上下文，原始上下文已保留。"),
             )
+            if (attempts < MAX_COMPACTION_ATTEMPTS) continue
+            throw lastFailure
         }
         return CompactionOutcome(
             messages = result,
@@ -189,7 +215,51 @@ internal class AgentContextCompactor(
             summaryText = summaryResult.summary,
             usage = summaryResult.usage,
             llmMs = summaryResult.llmMs,
+            sourceEndIndex = end,
+            foldedMessages = source.size,
+            retainedMessages = history.size - end + if (protectedUser != null) 1 else 0,
+            summaryThroughUserTurn = summaryThroughUserTurn,
+            sourceAttribution = sourceAttribution(foldedSlice),
+            retries = attempts - 1,
+            sourceFirstMessageId = source.mapNotNull { it.messageId.ifBlank { null } }.firstOrNull().orEmpty(),
+            sourceLastMessageId = source.mapNotNull { it.messageId.ifBlank { null } }.lastOrNull().orEmpty(),
+            generatorVersion = GENERATOR_VERSION,
+            coveredTurnIds = coveredTurnIds(foldedSlice),
         )
+        }
+    }
+
+    /** 被折叠前缀覆盖的真实用户消息 id，按出现顺序。 */
+    private fun coveredTurnIds(folded: List<AgentMessage>): String =
+        folded.filterIsInstance<AgentMessage.User>()
+            .filterNot { it.isTransientObservation }
+            .mapNotNull { it.messageId.ifBlank { null } }
+            .joinToString(",")
+
+    /** 折叠前缀的成分归因，只数活动消息，不含 system 前缀。 */
+    private fun sourceAttribution(folded: List<AgentMessage>): String {
+        var user = 0
+        var assistant = 0
+        var summary = 0
+        var tool = 0
+        var system = 0
+        var transient = 0
+        folded.forEach { message ->
+            when (message) {
+                is AgentMessage.User -> if (message.isTransientObservation) transient++ else user++
+                is AgentMessage.Assistant -> if (message.summaryMeta != null) summary++ else assistant++
+                is AgentMessage.ToolResult -> tool++
+                is AgentMessage.System -> system++
+            }
+        }
+        return buildString {
+            append("user=").append(user)
+            append(",assistant=").append(assistant)
+            append(",summary=").append(summary)
+            append(",tool=").append(tool)
+            if (system > 0) append(",system=").append(system)
+            if (transient > 0) append(",transient=").append(transient)
+        }
     }
 
     private fun stripScreenContext(message: AgentMessage): AgentMessage =
@@ -223,5 +293,11 @@ internal class AgentContextCompactor(
         }
 
         fun failure(code: String, message: String) = AgentModelFailure(code, false, message)
+
+        /** 摘要未产生净缩减时最多尝试几次（含首次）。 */
+        const val MAX_COMPACTION_ATTEMPTS = 2
+
+        /** 摘要格式/生成器版本；改摘要格式时递增。 */
+        const val GENERATOR_VERSION = 1
     }
 }
