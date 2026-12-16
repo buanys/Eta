@@ -244,15 +244,28 @@ internal object Prefs {
         var updateRemote = false
 
         Keys.LOCAL_AGENT_KEYS.forEach { key ->
-            val default = Keys.BOOLEAN_DEFAULTS.getValue(key)
+            val booleanDefault = Keys.BOOLEAN_DEFAULTS[key]
+            val intDefault = Keys.INT_DEFAULTS[key]
             when {
-                local.contains(key) -> {
-                    remoteEditor.putBoolean(key, local.getBoolean(key, default))
-                    updateRemote = true
+                booleanDefault != null -> when {
+                    local.contains(key) -> {
+                        remoteEditor.putBoolean(key, local.getBoolean(key, booleanDefault))
+                        updateRemote = true
+                    }
+                    remotePreferences.contains(key) -> {
+                        localEditor.putBoolean(key, remotePreferences.getBoolean(key, booleanDefault))
+                        updateLocal = true
+                    }
                 }
-                remotePreferences.contains(key) -> {
-                    localEditor.putBoolean(key, remotePreferences.getBoolean(key, default))
-                    updateLocal = true
+                intDefault != null -> when {
+                    local.contains(key) -> {
+                        remoteEditor.putInt(key, local.getInt(key, intDefault))
+                        updateRemote = true
+                    }
+                    remotePreferences.contains(key) -> {
+                        localEditor.putInt(key, remotePreferences.getInt(key, intDefault))
+                        updateLocal = true
+                    }
                 }
             }
         }
