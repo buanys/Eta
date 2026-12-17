@@ -23,6 +23,7 @@ import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
 import io.github.mangi.eta.data.model.DEFAULT_APPEARANCE_DENSITY_SCALE
 import io.github.mangi.eta.data.model.ImageGenSettings
+import io.github.mangi.eta.data.model.OperationEnhanceSettings
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.SubagentSettings
@@ -174,6 +175,8 @@ internal object SettingsDataStore {
     private val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
     private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
     private val LINUX_DISTRIBUTION = stringPreferencesKey("linux_distribution")
+    private val OPERATION_ENHANCE_ENABLED = booleanPreferencesKey("operation_enhance_enabled")
+    private val OPERATION_ROOT_FALLBACK_ENABLED = booleanPreferencesKey("operation_root_fallback_enabled")
     private val APPEARANCE_THEME_MODE = stringPreferencesKey("appearance_theme_mode")
     private val APPEARANCE_MONET_ENABLED = booleanPreferencesKey("appearance_monet_enabled")
     private val APPEARANCE_PALETTE_STYLE = stringPreferencesKey("appearance_palette_style")
@@ -255,6 +258,8 @@ internal object SettingsDataStore {
             prefs[MEMORY_ENABLED] = updated.memoryEnabled
             prefs[STARTUP_CONVERSATION_MODE] = updated.startupConversationMode.persistedValue
             prefs.putAppearance(updated.appearance)
+            prefs[OPERATION_ENHANCE_ENABLED] = updated.operationEnhance.enabled
+            prefs[OPERATION_ROOT_FALLBACK_ENABLED] = updated.operationEnhance.rootFallbackEnabled
         }
     }
 
@@ -283,6 +288,19 @@ internal object SettingsDataStore {
 
     fun startupConversationModeFlow(): Flow<StartupConversationMode> =
         settingsFlow().map { it.startupConversationMode }
+
+    fun operationEnhanceSettingsFlow(): Flow<OperationEnhanceSettings> =
+        settingsFlow().map { it.operationEnhance }
+
+    suspend fun setOperationEnhanceEnabled(enabled: Boolean) {
+        updateSettings { it.copy(operationEnhance = it.operationEnhance.copy(enabled = enabled)) }
+    }
+
+    suspend fun setOperationRootFallbackEnabled(enabled: Boolean) {
+        updateSettings {
+            it.copy(operationEnhance = it.operationEnhance.copy(rootFallbackEnabled = enabled))
+        }
+    }
 
     fun linuxDistributionFlow(): Flow<String?> {
         ensureInitialized()
@@ -389,6 +407,10 @@ internal object SettingsDataStore {
         memoryEnabled = this[MEMORY_ENABLED] ?: true,
         startupConversationMode = StartupConversationMode.fromPersistedValue(
             this[STARTUP_CONVERSATION_MODE],
+        ),
+        operationEnhance = OperationEnhanceSettings(
+            enabled = this[OPERATION_ENHANCE_ENABLED] ?: false,
+            rootFallbackEnabled = this[OPERATION_ROOT_FALLBACK_ENABLED] ?: true,
         ),
         appearance = AppearanceSettings(
             themeMode = AppearanceThemeMode.fromPersistedValue(this[APPEARANCE_THEME_MODE]),

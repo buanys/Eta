@@ -12,6 +12,9 @@ import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
+import io.github.mangi.eta.agent.device.enhance.ExecutorRootCommandRunner
+import io.github.mangi.eta.agent.device.enhance.OPERATION_ENHANCE_MANIFEST_ASSET
+import io.github.mangi.eta.agent.device.enhance.OperationEnhanceRuntime
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
@@ -45,10 +48,12 @@ import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AgentLogger
+import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
 import io.github.mangi.eta.agent.runtime.AgentRunProfile
 import io.github.mangi.eta.agent.model.catalog.AgentMemoryToolCatalog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.data.repository.AssistantMemoryRepository
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
@@ -126,13 +131,24 @@ internal class AgentLocalTools(
     private val browserSessionRef = lazy {
         browserSessionProvider?.invoke() ?: browserSession ?: AgentBrowserSession()
     }
+    private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
+    private val operationEnhanceRuntime = OperationEnhanceRuntime(
+        manifestLoader = {
+            context.assets.open(OPERATION_ENHANCE_MANIFEST_ASSET).use { it.readBytes().toString(Charsets.UTF_8) }
+        },
+        runner = ExecutorRootCommandRunner(rootCommandExecutor),
+        settingsProvider = {
+            runBlocking(Dispatchers.IO) { SettingsDataStore.settings().operationEnhance }
+        },
+        rootAvailable = rootAvailable,
+    )
     private val deviceController = RootShellDeviceController(
         logger = logger,
         screenshotExcludedPackages = screenshotExcludedPackages,
         rootAvailable = rootAvailable,
         supportsImageInput = supportsImageInput,
+        operationEnhance = operationEnhanceRuntime,
     )
-    private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
     private val structuredDeviceTools = AgentStructuredDeviceTools(
         context = context,
         logger = logger,

@@ -712,6 +712,12 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.SystemEnhance) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.SystemEnhance),
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.operation_enhance_title),
+                    summary = stringResource(R.string.operation_enhance_entry_summary),
+                    onClick = { onNavigate(AppRoute.OperationEnhance) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.OperationEnhance),
+                )
             }
         }
 
@@ -920,6 +926,7 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.AssistantOverlaySettings -> AppRoute.AssistantOverlaySettings
     AppRoute.Permissions -> AppRoute.Permissions
     AppRoute.SystemEnhance -> AppRoute.SystemEnhance
+    AppRoute.OperationEnhance -> AppRoute.OperationEnhance
 
     AppRoute.Plugins,
     is AppRoute.PluginDetail,

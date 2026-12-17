@@ -19,10 +19,17 @@ enum class StartupConversationMode(val persistedValue: String) {
 }
 
 @Serializable
+data class OperationEnhanceSettings(
+    val enabled: Boolean = false,
+    val rootFallbackEnabled: Boolean = true,
+)
+
+@Serializable
 data class Settings(
     val selectedProviderId: String? = null,
     val selectedModelId: String? = null,
     val memoryEnabled: Boolean = true,
     val startupConversationMode: StartupConversationMode = StartupConversationMode.NEW_CONVERSATION,
     val appearance: AppearanceSettings = AppearanceSettings(),
+    val operationEnhance: OperationEnhanceSettings = OperationEnhanceSettings(),
 )

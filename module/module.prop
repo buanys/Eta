@@ -1,0 +1,6 @@
+id=display_core
+name=Display Core
+version=1.0.1
+versionCode=2
+author=Display Core
+description=System display and input bridge service

@@ -139,6 +139,13 @@ export JAVA_HOME="C:/Users/buan/eta-toolchain/jdk"
 装的是 `platforms;android-37.2` + `build-tools/37.0.0` 和 `36.0.0`（AGP 默认要 36）+ `platform-tools`。
 **没装 NDK**：`jniLibs` 是预编译 so，`assembleDebug` 不需要它。
 
+### 界面操作强化模块（display_core）
+
+- 模块源在仓库根 `module/`（`module.prop` / `service.sh` / `uninstall.sh` / `profile.properties` / `src/display/core/*.java`），另有 `app/src/main/assets/operation_enhance/{module.zip,manifest.json}` 内置资产。
+- 改模块源码或版本后重打包：`sh scripts/build-operation-enhance-module.sh`（javac + SDK d8 + python zip，输出 asset 与 sha256 manifest）。
+- daemon 通过 `app_process` 运行，需要从 `system_server` 的 `/proc/<pid>/environ` 导入 `ANDROID_*` 与 `BOOTCLASSPATH`；`service.sh` 负责导出并在拉起后立即 `exit 0`。
+- Eta 侧合约/客户端/安装仓库在 `agent/device/enhance/`；控制页在 `ui/screens/enhance/OperationEnhanceScreen.kt`；运行时由 `RootShellDeviceController` 的 `OperationEnhanceRuntime` 选择模块/无障碍回退通道。
+
 ### 已知环境限制
 
 **Robolectric 在这台机器上跑不了**（`UnsatisfiedLinkError`，Termux aarch64 没有 native runtime）。

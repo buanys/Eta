@@ -123,6 +123,7 @@ import io.github.mangi.eta.ui.screens.characters.CharacterEditorScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterLibraryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterMemoryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterPersonaScreen
+import io.github.mangi.eta.ui.screens.enhance.OperationEnhanceScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
@@ -1024,6 +1025,12 @@ fun AgentAppRoot(
                         AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
                     }
                 },
+            )
+        }
+        secondaryEntry<AppRoute.OperationEnhance>(swipeDismiss, showTopBarBackButton) {
+            OperationEnhanceScreen(
+                onBack = onPop,
+                onOpenSystemEnhance = { onPush(AppRoute.SystemEnhance) },
             )
         }
         secondaryEntry<AppRoute.SpeechSettings>(swipeDismiss, showTopBarBackButton) {
@@ -2106,6 +2113,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     is AppRoute.CharacterMemory,
     AppRoute.Permissions,
     AppRoute.SystemEnhance,
+    AppRoute.OperationEnhance,
     AppRoute.AppearanceSettings,
     AppRoute.AppIconSettings,
     AppRoute.SelfHelpDoctor,

@@ -6,6 +6,13 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
+import io.github.mangi.eta.agent.device.enhance.ChannelDispatch
+import io.github.mangi.eta.agent.device.enhance.EnhanceResult
+import io.github.mangi.eta.agent.device.enhance.OperationEnhanceRuntime
+import io.github.mangi.eta.agent.device.enhance.SilentTouchAction
+import io.github.mangi.eta.agent.device.enhance.ScreenshotRef
+import io.github.mangi.eta.agent.device.enhance.SilentUiNode
+import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.core.AgentLogger
 
 import android.content.ClipData
@@ -29,6 +36,7 @@ internal class RootShellDeviceController(
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
     private val supportsImageInput: () -> Boolean = { true },
+    private val operationEnhance: OperationEnhanceRuntime? = null,
 ) : AutoCloseable {
     private val processSupervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
 
@@ -63,6 +71,7 @@ internal class RootShellDeviceController(
     enum class ElementSource(val wireName: String) {
         ACCESSIBILITY("accessibility"),
         UIAUTOMATOR("uiautomator"),
+        MODULE("module"),
     }
 
     data class CoordinateSpace(
@@ -89,6 +98,174 @@ internal class RootShellDeviceController(
 
     fun screenDimensions(displayId: Int = Display.DEFAULT_DISPLAY): Pair<Int, Int> = screenSize(displayId)
 
+    private fun operationEnhanceDispatch(displayId: Int): ChannelDispatch =
+        operationEnhance?.resolve(displayId) ?: ChannelDispatch.Disabled
+
+    private fun markChannel(json: String, degraded: Boolean, reason: String?): String {
+        if (!degraded) return json
+        return runCatching {
+            JSONObject(json)
+                .put("channel", "accessibility_fallback")
+                .put("stealth_degraded", true)
+                .apply { reason?.let { put("degrade_reason", it) } }
+                .toString()
+        }.getOrDefault(json)
+    }
+
+    private fun channelSuccessJson(tool: String, channel: String): String =
+        JSONObject()
+            .put("ok", true)
+            .put("tool", tool)
+            .put("executor", channel)
+            .put("channel", channel)
+            .toString()
+
+    private fun observeViaModule(
+        dispatch: ChannelDispatch.Module,
+        includeScreenshot: Boolean,
+        includeUiTree: Boolean,
+        maxNodes: Int,
+        displayId: Int,
+    ): Observation? {
+        val nodeLimit = maxNodes.coerceIn(1, 120)
+        val snapshot = if (includeUiTree) {
+            when (val tree = runBlocking { dispatch.channel.tree(nodeLimit) }) {
+                is EnhanceResult.Failure -> return null
+                is EnhanceResult.Success -> tree.value
+            }
+        } else {
+            null
+        }
+        val shotResult = if (includeScreenshot) {
+            when (val shot = runBlocking { dispatch.channel.screencap() }) {
+                is EnhanceResult.Failure -> return null
+                is EnhanceResult.Success -> shot.value
+            }
+        } else {
+            null
+        }
+        val image = shotResult?.let { shot ->
+            runCatching { AgentImageCodec.fromScreenBytes(shot.pngBytes, source = "module") }.getOrNull()
+        } ?: if (includeScreenshot) return null else null
+        val screen = screenSize(displayId)
+        val nodes = snapshot?.nodes.orEmpty().map { it.toUiNode() }
+        val elementObservation = if (snapshot != null) {
+            ElementObservation(
+                id = "m${ROOT_OBSERVATION_IDS.incrementAndGet()}",
+                source = ElementSource.MODULE,
+                packageName = snapshot.packageName,
+                windowId = null,
+                nodes = nodes,
+                maxNodes = nodeLimit,
+                truncated = snapshot.truncated,
+            )
+        } else {
+            null
+        }
+        val coordinateSpace = if (image?.width != null && image.height != null) {
+            CoordinateSpace(
+                screenWidth = screen.first,
+                screenHeight = screen.second,
+                screenshotWidth = image.width,
+                screenshotHeight = image.height,
+            )
+        } else {
+            null
+        }
+        val screenshotJson = if (image == null) {
+            JSONObject()
+                .put("requested", includeScreenshot)
+                .put("source", "module")
+                .put("quality", "failed")
+                .put("complete", false)
+                .put("partial", false)
+                .put("attached", false)
+        } else {
+            JSONObject()
+                .put("requested", true)
+                .put("source", "module")
+                .put("quality", "complete")
+                .put("complete", true)
+                .put("partial", false)
+                .put("attached", true)
+                .put("auto_fallback", false)
+                .put("mime_type", image.mimeType)
+                .put("bytes", image.bytes)
+                .put("width", image.width)
+                .put("height", image.height)
+        }
+        val json = JSONObject()
+            .put("ok", true)
+            .put("tool", "observe_screen")
+            .put("channel", "module")
+            .put("canvas", CanvasRoutingPolicy.CanvasTarget.MAIN_DISPLAY.wireName)
+            .put("display_id", displayId)
+            .put("screen", JSONObject().put("width", screen.first).put("height", screen.second))
+            .put(
+                "accessibility",
+                JSONObject()
+                    .put("available", false)
+                    .put("package", elementObservation?.packageName.orEmpty())
+                    .put("note", "节点来自模块静默通道")
+            )
+            .put(
+                "coordinate_contract",
+                if (coordinateSpace == null) {
+                    JSONObject().put("note", "坐标工具必须显式填写 coordinate_space：ui_nodes 的 center/bounds 用 screen；本次未附图")
+                } else {
+                    JSONObject()
+                        .put("recommended_coordinate_space", "normalized")
+                        .put(
+                            "screenshot",
+                            JSONObject()
+                                .put("width", coordinateSpace.screenshotWidth)
+                                .put("height", coordinateSpace.screenshotHeight)
+                        )
+                        .put(
+                            "screen",
+                            JSONObject()
+                                .put("width", coordinateSpace.screenWidth)
+                                .put("height", coordinateSpace.screenHeight)
+                        )
+                        .put(
+                            "scale_to_screen",
+                            JSONObject()
+                                .put("x", coordinateSpace.screenWidth.toDouble() / coordinateSpace.screenshotWidth)
+                                .put("y", coordinateSpace.screenHeight.toDouble() / coordinateSpace.screenshotHeight)
+                        )
+                        .put("note", "看截图定位用 normalized（0–999，相对整屏），不受模型侧图片缩放影响；ui_nodes 的 center/bounds 用 screen")
+                }
+            )
+            .put("focus", JSONObject().put("package", elementObservation?.packageName.orEmpty()))
+            .put("observation_id", elementObservation?.id ?: JSONObject.NULL)
+            .put("observation_source", elementObservation?.source?.wireName ?: JSONObject.NULL)
+            .put("window_id", JSONObject.NULL)
+            .put("node_limit", elementObservation?.maxNodes ?: 0)
+            .put("ui_tree_status", if (snapshot != null) "available" else "not_requested")
+            .put("ui_tree_note", if (snapshot != null) "节点来自模块静默通道" else "")
+            .put("ui_tree_truncated", elementObservation?.truncated ?: false)
+            .put("ui_nodes", nodes.toJsonArray())
+            .put("screenshot", screenshotJson)
+        return Observation(json.toString(), image, elementObservation, coordinateSpace)
+    }
+
+    private fun SilentUiNode.toUiNode(): UiNode = UiNode(
+        index = index,
+        text = text,
+        desc = description,
+        className = className,
+        packageName = packageName,
+        viewId = viewId,
+        bounds = Rect(left, top, right, bottom),
+        clickable = clickable,
+        longClickable = longClickable,
+        scrollable = scrollable,
+        focused = focused,
+        editable = false,
+        password = false,
+        enabled = enabled,
+    )
+
     data class UiNode(
         val index: Int,
         val text: String,
@@ -113,6 +290,69 @@ internal class RootShellDeviceController(
     }
 
     fun observe(
+        includeScreenshot: Boolean,
+        includeUiTree: Boolean,
+        maxNodes: Int,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        allowAutoScreenshotFallback: Boolean = false,
+    ): Observation {
+        when (val dispatch = operationEnhanceDispatch(displayId)) {
+            ChannelDispatch.Disabled -> Unit
+            is ChannelDispatch.Unavailable -> return Observation(
+                errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用"),
+                null,
+                null,
+                null,
+            )
+            is ChannelDispatch.Fallback -> {
+                if (AgentAccessibilityService.current() == null) {
+                    return Observation(
+                        markChannel(accessibilityUnavailable(), degraded = true, reason = dispatch.reason),
+                        null,
+                        null,
+                        null,
+                    )
+                }
+                val base = observeDefault(includeScreenshot, includeUiTree, maxNodes, displayId, allowAutoScreenshotFallback)
+                return base.copy(
+                    content = markChannel(base.content, degraded = true, reason = dispatch.reason),
+                )
+            }
+            is ChannelDispatch.Module -> {
+                val moduleObservation = observeViaModule(
+                    dispatch = dispatch,
+                    includeScreenshot = includeScreenshot,
+                    includeUiTree = includeUiTree,
+                    maxNodes = maxNodes,
+                    displayId = displayId,
+                )
+                if (moduleObservation != null) return moduleObservation
+                if (!dispatch.fallbackAllowed) {
+                    return Observation(
+                        errorJson("MODULE_UNAVAILABLE", "模块静默通道当前不可用"),
+                        null,
+                        null,
+                        null,
+                    )
+                }
+                if (AgentAccessibilityService.current() == null) {
+                    return Observation(
+                        markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE"),
+                        null,
+                        null,
+                        null,
+                    )
+                }
+                val base = observeDefault(includeScreenshot, includeUiTree, maxNodes, displayId, allowAutoScreenshotFallback)
+                return base.copy(
+                    content = markChannel(base.content, degraded = true, reason = "MODULE_UNAVAILABLE"),
+                )
+            }
+        }
+        return observeDefault(includeScreenshot, includeUiTree, maxNodes, displayId, allowAutoScreenshotFallback)
+    }
+
+    private fun observeDefault(
         includeScreenshot: Boolean,
         includeUiTree: Boolean,
         maxNodes: Int,
@@ -309,18 +549,41 @@ internal class RootShellDeviceController(
     fun tap(x: Int, y: Int, displayId: Int = Display.DEFAULT_DISPLAY): String {
         if (AgentAccessibilityService.current() == null && !rootAvailable()) return accessibilityUnavailable()
         validatePoint(x, y, displayId)
-        AgentAccessibilityService.current()?.let { service ->
+        var degraded = false
+        when (val dispatch = operationEnhanceDispatch(displayId)) {
+            is ChannelDispatch.Unavailable -> return errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用")
+            is ChannelDispatch.Fallback -> degraded = true
+            is ChannelDispatch.Module -> {
+                when (val result = runBlocking { dispatch.channel.touch(SilentTouchAction.Tap(x, y)) }) {
+                    is EnhanceResult.Success -> {
+                        waitForUiSettle("tap", AgentAccessibilityService.current(), null)
+                        return channelSuccessJson("tap", "module")
+                    }
+                    is EnhanceResult.Failure -> {
+                        if (!dispatch.fallbackAllowed) return errorJson(result.code, result.message ?: "模块触控失败")
+                        degraded = true
+                    }
+                }
+            }
+            ChannelDispatch.Disabled -> Unit
+        }
+        val accessibility = AgentAccessibilityService.current()
+        if (degraded && accessibility == null) {
+            return markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE")
+        }
+        accessibility?.let { service ->
             val settleAnchor = service.currentUiActivitySequence()
             val result = service.gestureTap(x.toFloat(), y.toFloat(), displayId = displayId)
             if (result.ok) {
                 waitForUiSettle("tap", service, settleAnchor)
-                return nodeActionJson("tap", result)
+                return markChannel(nodeActionJson("tap", result), degraded, "MODULE_UNAVAILABLE")
             }
-            if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
-                return nodeActionJson("tap", result)
+            if (!GestureFallbackPolicy.mayFallbackToRoot(result.code) || degraded) {
+                return markChannel(nodeActionJson("tap", result), degraded, "MODULE_UNAVAILABLE")
             }
-            if (!rootAvailable()) return nodeActionJson("tap", result)
+            if (!rootAvailable()) return markChannel(nodeActionJson("tap", result), degraded, "MODULE_UNAVAILABLE")
         }
+        if (degraded) return markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE")
         return inputCommand("${inputCommandPrefix(displayId)} tap $x $y", "tap")
     }
 
@@ -328,18 +591,41 @@ internal class RootShellDeviceController(
         if (AgentAccessibilityService.current() == null && !rootAvailable()) return accessibilityUnavailable()
         validatePoint(x, y, displayId)
         val duration = durationMs.coerceIn(300, 3_000)
-        AgentAccessibilityService.current()?.let { service ->
+        var degraded = false
+        when (val dispatch = operationEnhanceDispatch(displayId)) {
+            is ChannelDispatch.Unavailable -> return errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用")
+            is ChannelDispatch.Fallback -> degraded = true
+            is ChannelDispatch.Module -> {
+                when (val result = runBlocking { dispatch.channel.touch(SilentTouchAction.LongPress(x, y, duration)) }) {
+                    is EnhanceResult.Success -> {
+                        waitForUiSettle("long_press", AgentAccessibilityService.current(), null)
+                        return channelSuccessJson("long_press", "module")
+                    }
+                    is EnhanceResult.Failure -> {
+                        if (!dispatch.fallbackAllowed) return errorJson(result.code, result.message ?: "模块触控失败")
+                        degraded = true
+                    }
+                }
+            }
+            ChannelDispatch.Disabled -> Unit
+        }
+        val accessibility = AgentAccessibilityService.current()
+        if (degraded && accessibility == null) {
+            return markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE")
+        }
+        accessibility?.let { service ->
             val settleAnchor = service.currentUiActivitySequence()
             val result = service.gestureTap(x.toFloat(), y.toFloat(), duration.toLong(), displayId = displayId)
             if (result.ok) {
                 waitForUiSettle("long_press", service, settleAnchor)
-                return nodeActionJson("long_press", result.copy(method = "GESTURE_LONG_PRESS"))
+                return markChannel(nodeActionJson("long_press", result.copy(method = "GESTURE_LONG_PRESS")), degraded, "MODULE_UNAVAILABLE")
             }
-            if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
-                return nodeActionJson("long_press", result)
+            if (!GestureFallbackPolicy.mayFallbackToRoot(result.code) || degraded) {
+                return markChannel(nodeActionJson("long_press", result), degraded, "MODULE_UNAVAILABLE")
             }
-            if (!rootAvailable()) return nodeActionJson("long_press", result)
+            if (!rootAvailable()) return markChannel(nodeActionJson("long_press", result), degraded, "MODULE_UNAVAILABLE")
         }
+        if (degraded) return markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE")
         return inputCommand("${inputCommandPrefix(displayId)} swipe $x $y $x $y $duration", "long_press")
     }
 
@@ -355,7 +641,31 @@ internal class RootShellDeviceController(
         validatePoint(x1, y1, displayId)
         validatePoint(x2, y2, displayId)
         val duration = durationMs.coerceIn(100, 2_000)
-        AgentAccessibilityService.current()?.let { service ->
+        var degraded = false
+        when (val dispatch = operationEnhanceDispatch(displayId)) {
+            is ChannelDispatch.Unavailable -> return errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用")
+            is ChannelDispatch.Fallback -> degraded = true
+            is ChannelDispatch.Module -> {
+                when (val result = runBlocking {
+                    dispatch.channel.touch(SilentTouchAction.Swipe(x1, y1, x2, y2, duration))
+                }) {
+                    is EnhanceResult.Success -> {
+                        waitForUiSettle("swipe", AgentAccessibilityService.current(), null)
+                        return channelSuccessJson("swipe", "module")
+                    }
+                    is EnhanceResult.Failure -> {
+                        if (!dispatch.fallbackAllowed) return errorJson(result.code, result.message ?: "模块触控失败")
+                        degraded = true
+                    }
+                }
+            }
+            ChannelDispatch.Disabled -> Unit
+        }
+        val accessibility = AgentAccessibilityService.current()
+        if (degraded && accessibility == null) {
+            return markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE")
+        }
+        accessibility?.let { service ->
             val settleAnchor = service.currentUiActivitySequence()
             val result = service.gestureSwipe(
                 x1.toFloat(),
@@ -367,13 +677,14 @@ internal class RootShellDeviceController(
             )
             if (result.ok) {
                 waitForUiSettle("swipe", service, settleAnchor)
-                return nodeActionJson("swipe", result)
+                return markChannel(nodeActionJson("swipe", result), degraded, "MODULE_UNAVAILABLE")
             }
-            if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
-                return nodeActionJson("swipe", result)
+            if (!GestureFallbackPolicy.mayFallbackToRoot(result.code) || degraded) {
+                return markChannel(nodeActionJson("swipe", result), degraded, "MODULE_UNAVAILABLE")
             }
-            if (!rootAvailable()) return nodeActionJson("swipe", result)
+            if (!rootAvailable()) return markChannel(nodeActionJson("swipe", result), degraded, "MODULE_UNAVAILABLE")
         }
+        if (degraded) return markChannel(accessibilityUnavailable(), degraded = true, reason = "MODULE_UNAVAILABLE")
         return inputCommand("${inputCommandPrefix(displayId)} swipe $x1 $y1 $x2 $y2 $duration", "swipe")
     }
 

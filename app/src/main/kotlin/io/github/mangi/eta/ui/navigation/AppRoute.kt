@@ -82,6 +82,9 @@ sealed interface AppRoute : NavKey {
     data object SystemEnhance : AppRoute
 
     @Serializable
+    data object OperationEnhance : AppRoute
+
+    @Serializable
     data object Settings : AppRoute
 
     @Serializable
