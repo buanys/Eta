@@ -28,6 +28,8 @@ internal class AgentContextSession(
     private val onArchive: ((AgentCompactionArchive) -> Unit)? = null,
     /** 显式约束原文：压缩候选提交前必须逐条还在，缺一条就拒绝提交。 */
     private val constraints: List<String> = emptyList(),
+    private val summaryRetry: io.github.mangi.eta.agent.model.provider.AgentModelRetry =
+        AgentContextSummarizer.defaultRetry(),
 ) {
     private val contextWindow = config.knownContextWindow
     private var inputTokens: Int? = null
@@ -79,7 +81,12 @@ internal class AgentContextSession(
         )
     }
 
-    fun compact(force: Boolean = false, final: Boolean = false, triggerOverride: String? = null) {
+    fun compact(
+        force: Boolean = false,
+        final: Boolean = false,
+        retainRecentTail: Boolean = true,
+        triggerOverride: String? = null,
+    ) {
         val before = inputTokens
         val window = contextWindow
         val beforeSource = if (before != null) SOURCE_PROVIDER else SOURCE_UNKNOWN
@@ -101,9 +108,9 @@ internal class AgentContextSession(
                 committedSnapshot = createSnapshot(messages)
                 onEvent(
                     AgentEvent.ContextCompaction(
-                        operationId,
-                        "failed",
-                        before,
+                        operationId = operationId,
+                        phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                        tokensBefore = before,
                         reasonCode = "CONTEXT_CHECKPOINT_FAILED",
                         trigger = TRIGGER_CHECKPOINT_ONLY,
                         windowTokens = window,
@@ -140,9 +147,11 @@ internal class AgentContextSession(
                 messageProjector = messageProjector,
                 enableCacheReuse = enableCacheReuse,
                 subagentsDigestProvider = subagentsDigestProvider,
+                summaryRetry = summaryRetry,
             ).compactWithOutcome(
                 messages,
                 systemCount,
+                retainRecentTail = retainRecentTail,
             )
             val candidate = outcome.messages
             if (constraints.isNotEmpty()) {
@@ -231,6 +240,7 @@ internal class AgentContextSession(
             )
         } catch (failure: Exception) {
             runController.throwIfCancelled()
+            val modelFailure = failure as? AgentModelFailure
             onEvent(
                 AgentEvent.ContextCompaction(
                     operation,
@@ -247,6 +257,11 @@ internal class AgentContextSession(
                     } else {
                         "constraints=" + if (constraints.isEmpty()) "none" else "unverified"
                     },
+                    operationId = operation,
+                    phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                    tokensBefore = before,
+                    reasonCode = modelFailure?.code ?: "CONTEXT_SUMMARY_FAILED",
+                    errorDetail = modelFailure?.message.orEmpty(),
                 ),
             )
             if (!final) throw failure
