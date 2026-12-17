@@ -71,6 +71,7 @@ internal class ModuleDaemonChannel(
     private val manifest: OperationEnhanceManifest,
     private val client: ModuleDaemonClient,
     private val runner: RootCommandRunner,
+    private val screenshotTarget: (() -> java.io.File?)? = null,
 ) : SilentDeviceChannel {
     override suspend fun status(): EnhanceResult<ModuleDaemonStatus> = client.status()
 
@@ -143,7 +144,13 @@ internal class ModuleDaemonChannel(
     }
 
     override suspend fun screencap(): EnhanceResult<ScreenshotRef> {
-        val result = client.request("screencap", JsonObject(emptyMap()), SCREENCAP_TIMEOUT_MS)
+        val target = screenshotTarget?.invoke()
+        val payload = if (target != null) {
+            buildJsonObject { put("path", target.absolutePath) }
+        } else {
+            JsonObject(emptyMap())
+        }
+        val result = client.request("screencap", payload, SCREENCAP_TIMEOUT_MS)
         val data = when (result) {
             is EnhanceResult.Failure -> return result
             is EnhanceResult.Success -> result.value
@@ -155,6 +162,16 @@ internal class ModuleDaemonChannel(
         }
         val width = data["width"]?.jsonPrimitive?.intOrNull ?: 0
         val height = data["height"]?.jsonPrimitive?.intOrNull ?: 0
+        if (target != null && target.absolutePath == path) {
+            // The daemon wrote straight into the app cache, so read the file instead of
+            // paying a second root shell round trip for base64.
+            val bytes = runCatching { target.readBytes() }.getOrNull()
+            return if (bytes != null && bytes.isNotEmpty()) {
+                EnhanceResult.Success(ScreenshotRef(bytes, width, height))
+            } else {
+                EnhanceResult.Failure("SCREENSHOT_UNAVAILABLE", "screenshot file unreadable")
+            }
+        }
         val encoded = runner.execute(
             command = "/system/bin/base64 ${shellQuoteFixed(path)}",
             timeoutMillis = 3_000L,

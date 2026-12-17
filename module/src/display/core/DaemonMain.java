@@ -77,6 +77,11 @@ public final class DaemonMain {
             return;
         }
         DaemonLog log = new DaemonLog(new File(config.logDir, "daemon.log"));
+        if (anotherInstanceAlive(config)) {
+            log.warn("duplicate instance refused pid=" + Process.myPid());
+            System.exit(0);
+            return;
+        }
         boolean envOk = isNonEmpty(System.getenv("ANDROID_ROOT"))
             && isNonEmpty(System.getenv("ANDROID_DATA"))
             && isNonEmpty(System.getenv("BOOTCLASSPATH"));
@@ -137,6 +142,24 @@ public final class DaemonMain {
         }
         daemon.cleanup();
         System.exit(0);
+    }
+
+    /** Refuses to start when a live daemon already owns this module directory. */
+    private static boolean anotherInstanceAlive(DaemonConfig config) {
+        try {
+            if (!config.pidFile.isFile()) return false;
+            String raw = new String(Files.readAllBytes(config.pidFile.toPath()), StandardCharsets.UTF_8).trim();
+            if (raw.isEmpty()) return false;
+            int pid = Integer.parseInt(raw);
+            if (pid == Process.myPid()) return false;
+            byte[] cmdline = Files.readAllBytes(new File("/proc/" + pid + "/cmdline").toPath());
+            String command = new String(cmdline, StandardCharsets.UTF_8);
+            if (!command.contains("display.core.DaemonMain")) return false;
+            String cwd = Os.readlink("/proc/" + pid + "/cwd");
+            return cwd != null && cwd.equals(config.moduleDir.getAbsolutePath());
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean isNonEmpty(String value) {
@@ -311,7 +334,15 @@ public final class DaemonMain {
                     return handleTouch(id, request);
                 case "screencap": {
                     try {
-                        return okResponse(id, screencap.capture());
+                        String requested = request.optString("path", "").trim();
+                        File target = null;
+                        if (!requested.isEmpty()) {
+                            if (!requested.startsWith("/") || requested.contains("..")) {
+                                return errorResponse(id, "BAD_REQUEST", "invalid screenshot path");
+                            }
+                            target = new File(requested);
+                        }
+                        return okResponse(id, screencap.capture(target));
                     } catch (Throwable error) {
                         String code = "TIMEOUT".equals(screencap.lastError())
                             ? "TIMEOUT" : "SCREENSHOT_UNAVAILABLE";

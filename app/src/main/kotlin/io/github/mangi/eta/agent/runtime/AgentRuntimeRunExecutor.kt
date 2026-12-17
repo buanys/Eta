@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.runtime
 import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
+import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.model.AgentConversationCodec
@@ -43,6 +44,7 @@ import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.skill.PublicGitHubSkillSource
 import io.github.mangi.eta.agent.tool.AgentLocalTools
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
+import io.github.mangi.eta.agent.device.enhance.OperationEnhanceAvailability
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.PendingSkillConflictCapabilityParser
 import io.github.mangi.eta.agent.tool.ToolExecutionDecision
@@ -265,7 +267,12 @@ internal class AgentRuntimeRunExecutor(
                     ) {
                         ToolExecutionDecision.Allow
                     } else {
-                        val accessibility = if (requiresAccessibility) {
+                        val accessibilityConnected = AgentAccessibilityService.current() != null
+                        val moduleSatisfiesAccessibility = requiresAccessibility &&
+                            !accessibilityConnected &&
+                            AgentToolRequirements.supportsModuleChannel(toolName) &&
+                            OperationEnhanceAvailability.isSwitchOn(appContext)
+                        val accessibility = if (requiresAccessibility && !moduleSatisfiesAccessibility) {
                             AgentAccessibilityKeeper.ensureEnabledForGuiOperation(appContext)
                         } else {
                             null

@@ -1,5 +1,6 @@
 #!/system/bin/sh
-# Late-start service: start the daemon and exit immediately. Never block boot.
+# Late-start service: enforce a single daemon instance, then exit immediately.
+# Never block boot; every failure path ends with exit 0.
 
 MODDIR=${0%/*}
 [ -f "$MODDIR/disable" ] && exit 0
@@ -7,7 +8,38 @@ MODDIR=${0%/*}
 mkdir -p "$MODDIR/run" "$MODDIR/var/log" 2>/dev/null || exit 0
 chmod 0700 "$MODDIR" "$MODDIR/run" "$MODDIR/var" "$MODDIR/var/log" 2>/dev/null
 
+# Kill every previous instance, including ones whose module directory was replaced
+# by an update (their cwd shows up as deleted and their cmdline is identical).
+kill_existing() {
+  for proc in /proc/[0-9]*; do
+    pid=${proc#/proc/}
+    [ "$pid" = "$$" ] && continue
+    [ -r "$proc/cmdline" ] || continue
+    cmd=$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null)
+    case "$cmd" in
+      *display.core.DaemonMain*)
+        kill "$pid" 2>/dev/null
+        ;;
+    esac
+  done
+  # Give them a moment to release the socket, then force.
+  sleep 1
+  for proc in /proc/[0-9]*; do
+    pid=${proc#/proc/}
+    [ "$pid" = "$$" ] && continue
+    [ -r "$proc/cmdline" ] || continue
+    cmd=$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null)
+    case "$cmd" in
+      *display.core.DaemonMain*)
+        kill -9 "$pid" 2>/dev/null
+        ;;
+    esac
+  done
+}
+
+# If a healthy daemon of the current module directory already answers, keep it.
 PIDFILE="$MODDIR/run/daemon.pid"
+KEEP=0
 if [ -f "$PIDFILE" ]; then
   oldpid=$(cat "$PIDFILE" 2>/dev/null)
   case "$oldpid" in
@@ -15,26 +47,31 @@ if [ -f "$PIDFILE" ]; then
     *)
       if [ -r "/proc/$oldpid/cmdline" ]; then
         oldcmd=$(tr '\0' ' ' < "/proc/$oldpid/cmdline" 2>/dev/null)
+        oldcwd=$(readlink "/proc/$oldpid/cwd" 2>/dev/null)
         case "$oldcmd" in
-          *display.core.DaemonMain*) exit 0 ;;
+          *display.core.DaemonMain*)
+            [ "$oldcwd" = "$MODDIR" ] && KEEP=1
+            ;;
         esac
       fi
       ;;
   esac
 fi
 
-rm -f "$MODDIR/run/daemon.sock" 2>/dev/null
+if [ "$KEEP" = "1" ]; then
+  exit 0
+fi
+
+kill_existing
+rm -f "$MODDIR/run/daemon.sock" "$MODDIR/run/daemon.pid" 2>/dev/null
 
 ENVSRC=""
 spid=$(pidof system_server 2>/dev/null | tr ' ' '\n' | head -n 1)
-for candidate in "/proc/$spid/environ" /proc/1/environ; do
-  if [ -n "$spid" ] || [ "$candidate" != "/proc/$spid/environ" ]; then
-    if [ -r "$candidate" ]; then
-      ENVSRC="$candidate"
-      break
-    fi
-  fi
-done
+if [ -n "$spid" ] && [ -r "/proc/$spid/environ" ]; then
+  ENVSRC="/proc/$spid/environ"
+elif [ -r /proc/1/environ ]; then
+  ENVSRC=/proc/1/environ
+fi
 
 if [ -z "$ENVSRC" ]; then
   echo "ENV_MISSING no readable process environ" >> "$MODDIR/var/log/start.log" 2>/dev/null

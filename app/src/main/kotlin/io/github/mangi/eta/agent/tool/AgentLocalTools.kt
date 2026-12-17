@@ -141,6 +141,11 @@ internal class AgentLocalTools(
             runBlocking(Dispatchers.IO) { SettingsDataStore.settings().operationEnhance }
         },
         rootAvailable = rootAvailable,
+        screenshotTargetProvider = {
+            java.io.File(context.cacheDir, "enhance/screen.png").also { file ->
+                file.parentFile?.mkdirs()
+            }
+        },
     )
     private val deviceController = RootShellDeviceController(
         logger = logger,

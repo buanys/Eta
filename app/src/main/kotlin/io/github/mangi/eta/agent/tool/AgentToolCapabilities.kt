@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.enhance.OperationEnhanceAvailability
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,6 +24,7 @@ internal data class AgentToolCapabilities(
     val lsposedAvailable: Boolean = false,
     val accessibilityAvailable: Boolean = true,
     val accessibilityRecoveryAvailable: Boolean = false,
+    val operationEnhanceModuleAvailable: Boolean = false,
     val notificationsAllowed: Boolean = true,
     val usageAllowed: Boolean = true,
     val locationAllowed: Boolean = true,
@@ -48,7 +50,11 @@ internal data class AgentToolCapabilities(
         if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable) return "ROOT_REQUIRED"
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
         if (requirement.colorOs && !colorOs) return "DEVICE_UNSUPPORTED"
-        if (requirement.accessibility && !accessibilityAvailable && !accessibilityRecoveryAvailable) {
+        if (requirement.accessibility &&
+            !accessibilityAvailable &&
+            !accessibilityRecoveryAvailable &&
+            !(operationEnhanceModuleAvailable && requirement.moduleSupported)
+        ) {
             return "ACCESSIBILITY_UNAVAILABLE"
         }
         return when (requirement.systemAccess) {
@@ -126,7 +132,10 @@ internal data class AgentToolCapabilities(
         fun isColorOsDevice(): Boolean = Build.MANUFACTURER.lowercase(Locale.ROOT) in
             setOf("oppo", "oneplus", "realme")
 
-        fun capture(context: Context): AgentToolCapabilities {
+        fun capture(
+        context: Context,
+        operationEnhanceAvailableOverride: Boolean? = null,
+    ): AgentToolCapabilities {
             val root = RootAccess.state.value
             return AgentToolCapabilities(
                 rootAvailable = root.isGranted,
@@ -135,6 +144,8 @@ internal data class AgentToolCapabilities(
                 accessibilityAvailable = AgentAccessibilityService.isAvailable(),
                 accessibilityRecoveryAvailable = EtaApp.serviceInstance != null &&
                     AccessibilityProtectionClient.isEnabled(context),
+                operationEnhanceModuleAvailable = operationEnhanceAvailableOverride
+                    ?: OperationEnhanceAvailability.isSwitchOn(context),
                 notificationsAllowed = AgentNotificationHistoryService.isEnabled(context),
                 usageAllowed = AgentPersonalContextTools.hasUsageAccess(context),
                 locationAllowed = context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==

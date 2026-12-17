@@ -77,6 +77,26 @@ class AgentToolRequirementsTest {
     }
 
     @Test
+    fun moduleChannelKeepsModuleSupportedGuiToolsWhenAccessibilityIsOff() {
+        val capabilities = AgentToolCapabilities(
+            rootAvailable = true,
+            accessibilityAvailable = false,
+            accessibilityRecoveryAvailable = false,
+            operationEnhanceModuleAvailable = true,
+        )
+        val names = capabilities.project(catalog(root = true)).names()
+        assertTrue(setOf("observe_screen", "tap", "swipe", "long_press", "wait_for_text").all { it in names })
+        assertFalse("type_text" in names)
+        assertEquals(null, capabilities.unavailableCode("observe_screen"))
+        assertEquals(null, capabilities.unavailableCode("tap"))
+        assertEquals("ACCESSIBILITY_UNAVAILABLE", capabilities.copy(operationEnhanceModuleAvailable = false)
+            .unavailableCode("observe_screen"))
+        assertEquals("ACCESSIBILITY_UNAVAILABLE", capabilities.unavailableCode("type_text"))
+        assertTrue(AgentToolRequirements.supportsModuleChannel("observe_screen"))
+        assertFalse(AgentToolRequirements.supportsModuleChannel("type_text"))
+    }
+
+    @Test
     fun rootOnlyToolsAndPrivilegedKeysAreDeniedWithoutRoot() {
         assertTrue(AgentToolRequirements.rootDenied("press_key", JSONObject().put("button", "PASTE"), false))
         assertTrue(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false))

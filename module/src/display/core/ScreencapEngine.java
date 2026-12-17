@@ -33,9 +33,15 @@ final class ScreencapEngine {
         return lastError;
     }
 
-    JSONObject capture() throws Exception {
-        File temp = new File(config.runDir, "screen.tmp.png");
-        File target = config.screenshotFile;
+    JSONObject capture(File requestedTarget) throws Exception {
+        File target = requestedTarget != null ? requestedTarget : config.screenshotFile;
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory()) {
+            lastError = "SCREENSHOT_UNAVAILABLE";
+            throw new IOException("screenshot target dir missing");
+        }
+        File temp = new File(parent != null ? parent : config.runDir,
+            target.getName() + ".tmp");
         if (temp.exists()) temp.delete();
         Process process = null;
         try {
@@ -55,7 +61,8 @@ final class ScreencapEngine {
             }
             Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             try {
-                Os.chmod(target.getAbsolutePath(), 0600);
+                // 0644 so the app uid can read its own cache file without another root round trip.
+                Os.chmod(target.getAbsolutePath(), requestedTarget != null ? 0644 : 0600);
             } catch (Throwable ignored) {
             }
             int[] size = readPngSize(target);

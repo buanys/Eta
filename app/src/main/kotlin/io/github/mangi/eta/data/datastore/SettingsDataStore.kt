@@ -250,6 +250,7 @@ internal object SettingsDataStore {
 
     suspend fun updateSettings(transform: (Settings) -> Settings) {
         ensureInitialized()
+        var committed: Settings? = null
         dataStore.edit { prefs ->
             val current = prefs.toSettings()
             val updated = transform(current)
@@ -260,7 +261,9 @@ internal object SettingsDataStore {
             prefs.putAppearance(updated.appearance)
             prefs[OPERATION_ENHANCE_ENABLED] = updated.operationEnhance.enabled
             prefs[OPERATION_ROOT_FALLBACK_ENABLED] = updated.operationEnhance.rootFallbackEnabled
+            committed = updated
         }
+        committed?.let { cachedSettings = it }
     }
 
     fun selectedProviderIdFlow(): Flow<String?> =

@@ -1,12 +1,12 @@
 {
   "moduleId": "display_core",
   "moduleName": "Display Core",
-  "versionName": "1.0.1",
-  "versionCode": 2,
+  "versionName": "1.0.3",
+  "versionCode": 4,
   "protocolVersion": 1,
   "daemonClass": "display.core.DaemonMain",
   "socketRelativePath": "run/daemon.sock",
   "logRelativePath": "var/log/daemon.log",
   "zipAssetName": "module.zip",
-  "zipSha256": "ee257955428005f3c087c59926c93a1afd047fa3ac57087502af46db4573b4d8"
+  "zipSha256": "8f9ee3449b82be88ef1c86bc96ad3c921c388eb05884f68c53b9ac6a3da149e7"
 }

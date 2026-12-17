@@ -9,6 +9,7 @@ import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.agent.device.enhance.ChannelDispatch
 import io.github.mangi.eta.agent.device.enhance.EnhanceResult
 import io.github.mangi.eta.agent.device.enhance.OperationEnhanceRuntime
+import io.github.mangi.eta.agent.device.enhance.SilentDeviceChannel
 import io.github.mangi.eta.agent.device.enhance.SilentTouchAction
 import io.github.mangi.eta.agent.device.enhance.ScreenshotRef
 import io.github.mangi.eta.agent.device.enhance.SilentUiNode
@@ -98,7 +99,7 @@ internal class RootShellDeviceController(
 
     fun screenDimensions(displayId: Int = Display.DEFAULT_DISPLAY): Pair<Int, Int> = screenSize(displayId)
 
-    private fun operationEnhanceDispatch(displayId: Int): ChannelDispatch =
+    private fun operationEnhanceDispatch(displayId: Int = Display.DEFAULT_DISPLAY): ChannelDispatch =
         operationEnhance?.resolve(displayId) ?: ChannelDispatch.Disabled
 
     private fun markChannel(json: String, degraded: Boolean, reason: String?): String {
@@ -119,6 +120,100 @@ internal class RootShellDeviceController(
             .put("executor", channel)
             .put("channel", channel)
             .toString()
+
+    private data class ModuleScrollAttempt(
+        val result: String?,
+        val failureCode: String?,
+        val failureMessage: String?,
+    )
+
+    private fun scrollViaModule(
+        tool: String,
+        direction: ScrollDirection,
+        bounds: Rect,
+        beforeNodes: List<UiNode>,
+        maxNodes: Int,
+        targetIndex: Int?,
+        amount: ScrollAmount,
+        dispatch: ChannelDispatch.Module,
+        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
+    ): ModuleScrollAttempt {
+        val startedAt = SystemClock.elapsedRealtime()
+        val gesture = direction.gestureWithin(bounds, amount)
+            ?: return ModuleScrollAttempt(
+                scrollErrorJson(tool, direction, "INVALID_NODE_BOUNDS", "滚动区域过小或不在屏幕内"),
+                null,
+                null,
+            )
+        onScrollDispatch?.invoke(
+            AgentAccessibilityService.ScrollVisualHint(
+                startX = gesture.start.x,
+                startY = gesture.start.y,
+                endX = gesture.end.x,
+                endY = gesture.end.y,
+                durationMs = 300,
+                isNodeAction = false,
+            ),
+        )
+        val touch = runBlocking {
+            dispatch.channel.touch(
+                SilentTouchAction.Swipe(
+                    x1 = gesture.start.x,
+                    y1 = gesture.start.y,
+                    x2 = gesture.end.x,
+                    y2 = gesture.end.y,
+                    durationMs = 300,
+                ),
+            )
+        }
+        if (touch is EnhanceResult.Failure) {
+            return ModuleScrollAttempt(null, touch.code, touch.message)
+        }
+        Thread.sleep(450L)
+        val afterNodes = when (val afterTree = runBlocking { dispatch.channel.tree(maxNodes) }) {
+            is EnhanceResult.Success -> afterTree.value.nodes.map { it.toUiNode() }
+            is EnhanceResult.Failure -> emptyList()
+        }
+        val inferredDelta = inferRootScrollDelta(beforeNodes, afterNodes, bounds, direction)
+        val evidence = ScrollEvidenceContract.classify(
+            direction = direction,
+            delta = inferredDelta,
+            movementSource = inferredDelta?.let { ScrollMovementSource.ANCHOR_MOTION },
+            atBoundary = false,
+        )
+        val moved = evidence == ScrollEvidence.MOVED_BY_ANCHOR_MOTION
+        val json = JSONObject()
+            .put("ok", moved)
+            .put("tool", tool)
+            .put("direction", direction.name.lowercase())
+            .put("moved", moved)
+            .put("at_boundary", JSONObject.NULL)
+            .put("executor", "module")
+            .put("method", "TOUCH_SWIPE")
+            .put("channel", "module")
+            .put("verified_by", if (moved) "ui_node_motion" else "none")
+            .put("elapsed_ms", SystemClock.elapsedRealtime() - startedAt)
+        inferredDelta?.let { delta ->
+            if (direction.axis == ScrollAxis.VERTICAL) {
+                json.put("delta_y", delta)
+            } else {
+                json.put("delta_x", delta)
+            }
+        }
+        if (targetIndex != null) json.put("target_index", targetIndex)
+        if (!moved) {
+            if (evidence == ScrollEvidence.DIRECTION_MISMATCH) {
+                json
+                    .put("code", "DIRECTION_MISMATCH")
+                    .put("message", "界面向请求方向的反方向移动")
+            } else {
+                json
+                    .put("code", "ACTION_OUTCOME_UNKNOWN")
+                    .put("message", "模块滚动手势已发出，但无法确认方向或位移；请先重新观察，禁止直接重试")
+            }
+        }
+        return ModuleScrollAttempt(json.toString(), null, null)
+    }
 
     private fun observeViaModule(
         dispatch: ChannelDispatch.Module,
@@ -554,12 +649,15 @@ internal class RootShellDeviceController(
             is ChannelDispatch.Unavailable -> return errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用")
             is ChannelDispatch.Fallback -> degraded = true
             is ChannelDispatch.Module -> {
+                val beforeTap = (runBlocking { dispatch.channel.tree(120) } as? EnhanceResult.Success)
+                    ?.value?.nodes?.map { it.toUiNode() }
                 when (val result = runBlocking { dispatch.channel.touch(SilentTouchAction.Tap(x, y)) }) {
                     is EnhanceResult.Success -> {
-                        waitForUiSettle("tap", AgentAccessibilityService.current(), null)
+                        waitForModuleSettle(dispatch.channel, beforeTap)
                         return channelSuccessJson("tap", "module")
                     }
                     is EnhanceResult.Failure -> {
+                        operationEnhance?.invalidateDaemonVerdict()
                         if (!dispatch.fallbackAllowed) return errorJson(result.code, result.message ?: "模块触控失败")
                         degraded = true
                     }
@@ -598,10 +696,11 @@ internal class RootShellDeviceController(
             is ChannelDispatch.Module -> {
                 when (val result = runBlocking { dispatch.channel.touch(SilentTouchAction.LongPress(x, y, duration)) }) {
                     is EnhanceResult.Success -> {
-                        waitForUiSettle("long_press", AgentAccessibilityService.current(), null)
+                        Thread.sleep(180L)
                         return channelSuccessJson("long_press", "module")
                     }
                     is EnhanceResult.Failure -> {
+                        operationEnhance?.invalidateDaemonVerdict()
                         if (!dispatch.fallbackAllowed) return errorJson(result.code, result.message ?: "模块触控失败")
                         degraded = true
                     }
@@ -650,10 +749,11 @@ internal class RootShellDeviceController(
                     dispatch.channel.touch(SilentTouchAction.Swipe(x1, y1, x2, y2, duration))
                 }) {
                     is EnhanceResult.Success -> {
-                        waitForUiSettle("swipe", AgentAccessibilityService.current(), null)
+                        waitForModuleSettle(dispatch.channel, null, budgetMs = 320L)
                         return channelSuccessJson("swipe", "module")
                     }
                     is EnhanceResult.Failure -> {
+                        operationEnhance?.invalidateDaemonVerdict()
                         if (!dispatch.fallbackAllowed) return errorJson(result.code, result.message ?: "模块触控失败")
                         degraded = true
                     }
@@ -703,17 +803,86 @@ internal class RootShellDeviceController(
             )
         val parsedAmount = ScrollAmount.parse(amount)
             ?: return scrollErrorJson("scroll", parsed, "INVALID_ARGUMENT", "amount 仅支持 small/page")
-        AgentAccessibilityService.current()?.let { service ->
-            return scrollActionJson(
+        val dispatch = operationEnhanceDispatch(displayId)
+        var degraded = dispatch is ChannelDispatch.Fallback
+        var degradeReason = (dispatch as? ChannelDispatch.Fallback)?.reason
+        when (dispatch) {
+            is ChannelDispatch.Unavailable -> return scrollErrorJson(
                 "scroll",
-                service.scrollCurrent(
+                parsed,
+                dispatch.code,
+                dispatch.message ?: "界面操作强化通道不可用",
+            )
+            is ChannelDispatch.Module -> {
+                when (val beforeTree = runBlocking { dispatch.channel.tree(120) }) {
+                    is EnhanceResult.Success -> {
+                        val beforeNodes = beforeTree.value.nodes.map { it.toUiNode() }
+                        val targetBounds = beforeNodes
+                            .asSequence()
+                            .filter(UiNode::scrollable)
+                            .maxByOrNull { node -> node.bounds.width().toLong() * node.bounds.height().toLong() }
+                            ?.bounds
+                            ?: screenContentBounds(displayId)
+                        val attempt = scrollViaModule(
+                            tool = "scroll",
+                            direction = parsed,
+                            bounds = targetBounds,
+                            beforeNodes = beforeNodes,
+                            maxNodes = 120,
+                            targetIndex = null,
+                            amount = parsedAmount,
+                            dispatch = dispatch,
+                            onScrollDispatch = onScrollDispatch,
+                        )
+                        if (attempt.result != null) return attempt.result
+                        if (!dispatch.fallbackAllowed) {
+                            return scrollErrorJson(
+                                "scroll",
+                                parsed,
+                                attempt.failureCode ?: "MODULE_UNAVAILABLE",
+                                attempt.failureMessage ?: "模块滚动通道失败",
+                            )
+                        }
+                        degraded = true
+                        degradeReason = "MODULE_UNAVAILABLE"
+                    }
+                    is EnhanceResult.Failure -> {
+                        if (!dispatch.fallbackAllowed) {
+                            return scrollErrorJson(
+                                "scroll",
+                                parsed,
+                                beforeTree.code,
+                                beforeTree.message ?: "模块节点树不可用",
+                            )
+                        }
+                        degraded = true
+                        degradeReason = "MODULE_UNAVAILABLE"
+                    }
+                }
+            }
+            else -> Unit
+        }
+        val service = AgentAccessibilityService.current()
+        if (degraded && service == null) {
+            return markChannel(accessibilityUnavailable(), true, degradeReason ?: "MODULE_UNAVAILABLE")
+        }
+        service?.let { current ->
+            val output = scrollActionJson(
+                "scroll",
+                current.scrollCurrent(
                     parsed,
                     parsedAmount,
                     displayId = displayId,
                     onScrollDispatch = onScrollDispatch,
                 ),
             )
+            return if (degraded) {
+                markChannel(output, true, degradeReason ?: "MODULE_UNAVAILABLE")
+            } else {
+                output
+            }
         }
+        if (degraded) return markChannel(accessibilityUnavailable(), true, degradeReason ?: "MODULE_UNAVAILABLE")
         if (CanvasRoutingPolicy.isVirtualDisplay(displayId) || !rootAvailable()) return accessibilityUnavailable()
         val beforeNodes = dumpUiNodes(120)
         val targetBounds = beforeNodes
@@ -804,6 +973,12 @@ internal class RootShellDeviceController(
             }
             return nodeActionJson("tap_element", result)
         }
+        if (observation.source == ElementSource.MODULE) {
+            val node = observation.nodes.firstOrNull { it.index == index }
+                ?: return errorJson("INVALID_NODE_INDEX", "节点索引不存在，请重新观察屏幕")
+            onDispatch?.invoke(node.bounds)
+            return tap(node.centerX, node.centerY).rewriteTool("tap_element")
+        }
         if (!rootAvailable()) return rootRequired()
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
@@ -829,6 +1004,13 @@ internal class RootShellDeviceController(
                 return nodeActionJson("long_press_element", result)
             }
             return nodeActionJson("long_press_element", result)
+        }
+        if (observation.source == ElementSource.MODULE) {
+            val node = observation.nodes.firstOrNull { it.index == index }
+                ?: return errorJson("INVALID_NODE_INDEX", "节点索引不存在，请重新观察屏幕")
+            val clampedDuration = durationMs.coerceIn(300, 3_000)
+            onDispatch?.invoke(node.bounds, clampedDuration)
+            return longPress(node.centerX, node.centerY, clampedDuration).rewriteTool("long_press_element")
         }
         if (!rootAvailable()) return rootRequired()
         val resolved = resolveUiAutomatorNode(observation, index)
@@ -868,6 +1050,72 @@ internal class RootShellDeviceController(
                 tool = "scroll_element",
                 result = service.scrollNode(snapshot, index, parsed, parsedAmount, onScrollDispatch = onScrollDispatch),
             )
+        }
+        if (observation.source == ElementSource.MODULE) {
+            val node = observation.nodes.firstOrNull { it.index == index }
+                ?: return scrollErrorJson(
+                    "scroll_element",
+                    parsed,
+                    "INVALID_NODE_INDEX",
+                    "节点索引不存在，请重新观察屏幕",
+                )
+            if (!node.scrollable) {
+                return scrollErrorJson("scroll_element", parsed, "NOT_SCROLLABLE", "指定节点不可滚动")
+            }
+            when (val dispatch = operationEnhanceDispatch()) {
+                is ChannelDispatch.Unavailable -> return scrollErrorJson(
+                    "scroll_element",
+                    parsed,
+                    dispatch.code,
+                    dispatch.message ?: "界面操作强化通道不可用",
+                )
+                is ChannelDispatch.Module -> {
+                    val attempt = scrollViaModule(
+                        tool = "scroll_element",
+                        direction = parsed,
+                        bounds = node.bounds,
+                        beforeNodes = observation.nodes,
+                        maxNodes = observation.maxNodes,
+                        targetIndex = index,
+                        amount = parsedAmount,
+                        dispatch = dispatch,
+                        onScrollDispatch = onScrollDispatch,
+                    )
+                    if (attempt.result != null) return attempt.result
+                    if (!dispatch.fallbackAllowed) {
+                        return scrollErrorJson(
+                            "scroll_element",
+                            parsed,
+                            attempt.failureCode ?: "MODULE_UNAVAILABLE",
+                            attempt.failureMessage ?: "模块滚动通道失败",
+                        )
+                    }
+                    return scroll(direction, amount, onScrollDispatch = onScrollDispatch)
+                        .rewriteTool("scroll_element")
+                }
+                is ChannelDispatch.Fallback -> {
+                    if (AgentAccessibilityService.current() == null) {
+                        return scrollErrorJson(
+                            "scroll_element",
+                            parsed,
+                            "ACCESSIBILITY_UNAVAILABLE",
+                            "无障碍服务已断开，无法回退滚动",
+                        )
+                    }
+                    return markChannel(
+                        scroll(direction, amount, onScrollDispatch = onScrollDispatch)
+                            .rewriteTool("scroll_element"),
+                        degraded = true,
+                        reason = dispatch.reason ?: "MODULE_UNAVAILABLE",
+                    )
+                }
+                ChannelDispatch.Disabled -> return scrollErrorJson(
+                    "scroll_element",
+                    parsed,
+                    "STALE_NODE",
+                    "模块通道未启用，请重新观察屏幕后再操作",
+                )
+            }
         }
         if (!rootAvailable()) return rootRequired()
         val resolved = resolveUiAutomatorNode(observation, index)
@@ -989,11 +1237,45 @@ internal class RootShellDeviceController(
         val deadline = System.currentTimeMillis() + timeout
         var attempts = 0
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
+        val dispatch = operationEnhanceDispatch(displayId)
+        if (dispatch is ChannelDispatch.Unavailable) {
+            return errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用")
+        }
+        var useFallback = dispatch is ChannelDispatch.Fallback
+        var degradeReason = (dispatch as? ChannelDispatch.Fallback)?.reason
         while (System.currentTimeMillis() <= deadline) {
             attempts++
             val service = AgentAccessibilityService.current()
-            if (service == null && (isVirtual || !rootAvailable())) return accessibilityUnavailable()
-            val nodes = if (service != null) {
+            if (useFallback && service == null) {
+                return markChannel(
+                    accessibilityUnavailable(),
+                    degraded = true,
+                    reason = degradeReason ?: "MODULE_UNAVAILABLE",
+                )
+            }
+            if (!useFallback && dispatch !is ChannelDispatch.Module && service == null && (isVirtual || !rootAvailable())) {
+                return accessibilityUnavailable()
+            }
+            val nodes = if (!useFallback && dispatch is ChannelDispatch.Module) {
+                when (val tree = runBlocking { dispatch.channel.tree(120) }) {
+                    is EnhanceResult.Success -> tree.value.nodes.map { it.toUiNode() }
+                    is EnhanceResult.Failure -> {
+                        if (dispatch.fallbackAllowed && service != null) {
+                            useFallback = true
+                            degradeReason = "MODULE_UNAVAILABLE"
+                            service.queryNodes(120, displayId).map { it.toUiNode() }
+                        } else if (dispatch.fallbackAllowed) {
+                            return markChannel(
+                                accessibilityUnavailable(),
+                                degraded = true,
+                                reason = "MODULE_UNAVAILABLE",
+                            )
+                        } else {
+                            return errorJson(tree.code, tree.message ?: "模块节点树不可用")
+                        }
+                    }
+                }
+            } else if (service != null) {
                 service.queryNodes(120, displayId).map { it.toUiNode() }
             } else if (
                 ScreenObservationMetadata.mayUseUiAutomator(
@@ -1015,13 +1297,20 @@ internal class RootShellDeviceController(
                 val matchedNode = match.toJson()
                 matchedNode.remove("index")
                 matchedNode.put("actionable", false)
-                return JSONObject()
+                val json = JSONObject()
                     .put("ok", true)
                     .put("tool", "wait_for_text")
                     .put("attempts", attempts)
                     .put("matched_node", matchedNode)
                     .put("note", "等待查询不会发布元素快照；如需节点动作，请重新调用 observe_screen")
-                    .toString()
+                val output = if (useFallback) {
+                    markChannel(json.toString(), true, degradeReason ?: "MODULE_UNAVAILABLE")
+                } else if (dispatch is ChannelDispatch.Module) {
+                    json.put("channel", "module").toString()
+                } else {
+                    json.toString()
+                }
+                return output
             }
             Thread.sleep(350)
         }
@@ -1046,29 +1335,79 @@ internal class RootShellDeviceController(
         var attempts = 0
         var lastPackage = ""
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
+        val dispatch = operationEnhanceDispatch(displayId)
+        if (dispatch is ChannelDispatch.Unavailable) {
+            return errorJson(dispatch.code, dispatch.message ?: "界面操作强化通道不可用")
+        }
+        var useFallback = dispatch is ChannelDispatch.Fallback
+        var degradeReason = (dispatch as? ChannelDispatch.Fallback)?.reason
         while (System.currentTimeMillis() <= deadline) {
             attempts++
             val service = AgentAccessibilityService.current()
-            if (service == null && !rootAvailable()) return accessibilityUnavailable()
-            lastPackage = service?.currentPackageName(displayId).orEmpty()
+            if (useFallback && service == null) {
+                return markChannel(
+                    accessibilityUnavailable(),
+                    degraded = true,
+                    reason = degradeReason ?: "MODULE_UNAVAILABLE",
+                )
+            }
+            if (!useFallback && dispatch !is ChannelDispatch.Module && service == null && !rootAvailable()) {
+                return accessibilityUnavailable()
+            }
+            lastPackage = if (!useFallback && dispatch is ChannelDispatch.Module) {
+                when (val tree = runBlocking { dispatch.channel.tree(80) }) {
+                    is EnhanceResult.Success -> tree.value.packageName
+                    is EnhanceResult.Failure -> {
+                        if (dispatch.fallbackAllowed && service != null) {
+                            useFallback = true
+                            degradeReason = "MODULE_UNAVAILABLE"
+                            service.currentPackageName(displayId).orEmpty()
+                        } else if (dispatch.fallbackAllowed) {
+                            return markChannel(
+                                accessibilityUnavailable(),
+                                degraded = true,
+                                reason = "MODULE_UNAVAILABLE",
+                            )
+                        } else {
+                            return errorJson(tree.code, tree.message ?: "模块节点树不可用")
+                        }
+                    }
+                }
+            } else {
+                service?.currentPackageName(displayId).orEmpty()
+            }
             if (lastPackage == target) {
-                return JSONObject()
+                val json = JSONObject()
                     .put("ok", true)
                     .put("tool", "wait_for_package")
                     .put("package_name", target)
                     .put("attempts", attempts)
-                    .toString()
+                val output = if (useFallback) {
+                    markChannel(json.toString(), true, degradeReason ?: "MODULE_UNAVAILABLE")
+                } else if (dispatch is ChannelDispatch.Module) {
+                    json.put("channel", "module").toString()
+                } else {
+                    json.toString()
+                }
+                return output
             }
-            if (!isVirtual) {
+            if (!isVirtual && service != null) {
                 val focus = focusedWindow()
                 if (focus.optString("package") == target) {
-                    return JSONObject()
+                    val json = JSONObject()
                         .put("ok", true)
                         .put("tool", "wait_for_package")
                         .put("package_name", target)
                         .put("attempts", attempts)
                         .put("focus", focus)
-                        .toString()
+                    val output = if (useFallback) {
+                        markChannel(json.toString(), true, degradeReason ?: "MODULE_UNAVAILABLE")
+                    } else if (dispatch is ChannelDispatch.Module) {
+                        json.put("channel", "module").toString()
+                    } else {
+                        json.toString()
+                    }
+                    return output
                 }
             }
             Thread.sleep(350)
@@ -1666,6 +2005,32 @@ internal class RootShellDeviceController(
         }
     }
 
+    /**
+     * Module-channel settle: poll the node tree and return as soon as it changes, so a tap
+     * does not always cost the full blind delay. Returns the fresh nodes when it saw a change.
+     */
+    private fun waitForModuleSettle(
+        channel: SilentDeviceChannel,
+        before: List<UiNode>?,
+        budgetMs: Long = 450L,
+    ): List<UiNode>? {
+        val start = SystemClock.elapsedRealtime()
+        val baseline = before?.let { nodes -> nodes.signature() }
+        while (SystemClock.elapsedRealtime() - start < budgetMs) {
+            Thread.sleep(MODULE_SETTLE_POLL_MS)
+            val current = when (val tree = runBlocking { channel.tree(120) }) {
+                is EnhanceResult.Success -> tree.value.nodes.map { it.toUiNode() }
+                is EnhanceResult.Failure -> return null
+            }
+            if (baseline == null) return current
+            if (current.signature() != baseline) return current
+        }
+        return null
+    }
+
+    private fun List<UiNode>.signature(): String =
+        joinToString("|") { node -> node.text + node.desc + node.bounds.toShortString() }
+
     private fun waitForUiSettle(
         tool: String,
         accessibility: AgentAccessibilityService? = null,
@@ -2040,6 +2405,7 @@ internal class RootShellDeviceController(
         private const val MAX_REPLACE_TEXT_CHARS = 4_000
         private const val MAX_CLIPBOARD_TEXT_CHARS = 20_000
         private val ROOT_OBSERVATION_IDS = AtomicLong(0)
+        private const val MODULE_SETTLE_POLL_MS = 80L
         private val PRESS_KEY_BUTTONS = setOf("BACK", "HOME", "ENTER", "RECENTS", "PASTE", "NOTIFICATIONS", "QUICK_SETTINGS")
     }
 }

@@ -1,23 +1,30 @@
 #!/system/bin/sh
-# Uninstall hook: kill only our own daemon (verify cmdline), then clean volatile files.
+# Uninstall hook: kill every daemon instance we own (verify cmdline), then clean volatile files.
 
 MODDIR=${0%/*}
-PIDFILE="$MODDIR/run/daemon.pid"
 
-if [ -f "$PIDFILE" ]; then
-  pid=$(cat "$PIDFILE" 2>/dev/null)
-  case "$pid" in
-    ''|*[!0-9]*) ;;
-    *)
-      if [ -r "/proc/$pid/cmdline" ]; then
-        cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
-        case "$cmd" in
-          *display.core.DaemonMain*) kill "$pid" 2>/dev/null ;;
-        esac
-      fi
+for proc in /proc/[0-9]*; do
+  pid=${proc#/proc/}
+  [ -r "$proc/cmdline" ] || continue
+  cmd=$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null)
+  case "$cmd" in
+    *display.core.DaemonMain*)
+      kill "$pid" 2>/dev/null
       ;;
   esac
-fi
+done
+
+sleep 1
+for proc in /proc/[0-9]*; do
+  pid=${proc#/proc/}
+  [ -r "$proc/cmdline" ] || continue
+  cmd=$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null)
+  case "$cmd" in
+    *display.core.DaemonMain*)
+      kill -9 "$pid" 2>/dev/null
+      ;;
+  esac
+done
 
 rm -rf "$MODDIR/run" "$MODDIR/var" 2>/dev/null
 exit 0

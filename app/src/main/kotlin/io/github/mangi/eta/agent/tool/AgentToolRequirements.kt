@@ -23,6 +23,7 @@ internal data class LocalToolRequirement(
     val colorOs: Boolean = false,
     val gui: Boolean = false,
     val freshObservation: Boolean = false,
+    val moduleSupported: Boolean = false,
 )
 
 /** 展示、模型目录与执行边界共同使用的本地工具能力合同。未登记的工具不能发布。 */
@@ -87,6 +88,10 @@ internal object AgentToolRequirements {
             "wait_for_text", "wait_for_package",
         ).forEach { name -> put(name, getValue(name).copy(accessibility = true)) }
         listOf(
+            "observe_screen", "tap", "tap_area", "tap_element", "long_press", "long_press_element",
+            "swipe", "scroll", "scroll_element", "wait_for_text", "wait_for_package",
+        ).forEach { name -> put(name, getValue(name).copy(moduleSupported = true)) }
+        listOf(
             "observe_screen", "launch_app", "present_to_user", "open_uri", "open_system_panel",
             "wait", "wait_for_text", "wait_for_package", "set_clipboard", "get_clipboard",
         ).forEach { name -> put(name, getValue(name).copy(gui = true)) }
@@ -148,6 +153,8 @@ internal object AgentToolRequirements {
         requireNotNull(find(name)) { "Missing tool requirements: $name" }.rootRequirement
 
     fun requiresAccessibility(name: String): Boolean = find(name)?.accessibility == true
+
+    fun supportsModuleChannel(name: String): Boolean = find(name)?.moduleSupported == true
 
     fun requiresGuiControl(name: String?): Boolean = name?.let(::find)?.gui == true
 
