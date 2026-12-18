@@ -127,6 +127,13 @@ internal class TerminalScreenBuffer(
     private var mainCursorRow = 0
     private var mainCursorCol = 0
 
+    // Mouse reporting and the alternate-screen wheel convention (xterm modes 9/1000/1002/1003/1006/1007).
+    private var mouseNormal = false
+    private var mouseButton = false
+    private var mouseAny = false
+    private var mouseSgr = false
+    private var alternateScroll = true
+
     private val decoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPLACE)
         .onUnmappableCharacter(CodingErrorAction.REPLACE)
@@ -159,6 +166,38 @@ internal class TerminalScreenBuffer(
 
     /** 滚动历史 + 当前屏幕；Line 身份跨快照稳定。 */
     fun lines(): List<Line> = scrollback.toList() + screen.toList()
+
+    /** 当前是否处于备用屏幕（全屏 TUI）；界面据此把上下滑转成滚轮/方向键。 */
+    val alternateScreenActive: Boolean
+        get() = altActive
+
+    /**
+     * 备用屏幕里的滚轮输入：程序开启鼠标跟踪时按 SGR/X10 上报滚轮按钮；
+     * 否则遵循 xterm 备用屏幕滚轮约定，发光标上/下键（DECCKM 生效）。
+     * 返回 null 表示程序显式关闭了鼠标上报且关闭了备用屏幕滚轮转换。
+     */
+    fun mouseWheelSequence(up: Boolean): String? {
+        // 主屏的上下翻看由本地滚动历史承担，只有备用屏幕才把滚轮转给程序。
+        if (!altActive) return null
+        val button = if (up) 64 else 65
+        if (mouseNormal || mouseButton || mouseAny) {
+            val col = (cols / 2 + 1).coerceIn(1, cols)
+            val row = (rows / 2 + 1).coerceIn(1, rows)
+            return if (mouseSgr) {
+                "\u001B[<$button;$col;${row}M"
+            } else {
+                val x = (col + 32).coerceAtMost(255)
+                val y = (row + 32).coerceAtMost(255)
+                "\u001B[M${(button + 32).toChar()}${x.toChar()}${y.toChar()}"
+            }
+        }
+        if (!alternateScroll) return null
+        return TerminalKeyEncoder.key(
+            key = if (up) TerminalKey.UP else TerminalKey.DOWN,
+            modifiers = TerminalModifiers.NONE,
+            applicationCursorKeys = applicationCursorKeys,
+        )
+    }
 
     /** 发布给界面的不可变画面；调用方需与 [process]/[resize] 持同一把锁。 */
     fun renderLines(): List<RenderLine> {
@@ -690,6 +729,13 @@ internal class TerminalScreenBuffer(
             }
             2004 -> bracketedPaste = enabled
             2026 -> synchronizedOutput = enabled
+            9, 1000 -> mouseNormal = enabled
+            1002 -> mouseButton = enabled
+            1003 -> mouseAny = enabled
+            1005 -> Unit // UTF-8 鼠标坐标；当前默认按字节上报即可
+            1006 -> mouseSgr = enabled
+            1007 -> alternateScroll = enabled
+            1015 -> Unit // urxvt 扩展坐标；不启用
         }
     }
 
@@ -702,6 +748,11 @@ internal class TerminalScreenBuffer(
             47, 1047, 1049 -> altActive
             2004 -> bracketedPaste
             2026 -> synchronizedOutput
+            9, 1000 -> mouseNormal
+            1002 -> mouseButton
+            1003 -> mouseAny
+            1006 -> mouseSgr
+            1007 -> alternateScroll
             else -> return 0
         }
         return if (enabled) 1 else 2
@@ -849,6 +900,11 @@ internal class TerminalScreenBuffer(
         lastPrinted = null
         altActive = false
         mainScreen = null
+        mouseNormal = false
+        mouseButton = false
+        mouseAny = false
+        mouseSgr = false
+        alternateScroll = true
     }
 
     private companion object {

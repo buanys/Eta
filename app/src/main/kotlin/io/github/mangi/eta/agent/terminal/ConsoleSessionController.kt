@@ -82,6 +82,8 @@ internal class ConsoleSessionController(
         onExit: (sessionId: String) -> Unit,
         identity: String? = null,
         cwd: String? = null,
+        /** 会话编号确定后、读线程启动前回调；调用方据此先挂好屏幕缓冲区，接住启动输出。 */
+        onSessionCreated: ((sessionId: String) -> Unit)? = null,
     ): OpenResult {
         synchronized(sessionLock) {
             pruneDeadSessionsLocked()
@@ -118,6 +120,7 @@ internal class ConsoleSessionController(
             val sessionId = "c${++nextSessionNumber}"
             val newSession = PtySession(environment, process, identity)
             sessions[sessionId] = newSession
+            onSessionCreated?.invoke(sessionId)
             newSession.readerThread = thread(name = "console-pty-reader", isDaemon = true) {
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 try {

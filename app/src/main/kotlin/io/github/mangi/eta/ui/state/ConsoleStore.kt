@@ -38,6 +38,7 @@ internal data class ConsoleFrame(
     val cursorRow: Int = 0,
     val cursorCol: Int = 0,
     val cursorVisible: Boolean = true,
+    val alternateScreen: Boolean = false,
 )
 
 @Immutable
@@ -127,7 +128,7 @@ internal class ConsoleStore(
     private var projectTarget: TerminalProjectTarget? = null
 
     @Volatile private var lastFlushMs = 0L
-    @Volatile private var flushScheduled = false
+    private val scheduledFlushes = ConcurrentHashMap.newKeySet<String>()
     private var lastCols = 0
     private var lastRows = 0
 
@@ -157,13 +158,14 @@ internal class ConsoleStore(
         if (cols <= 0 || rows <= 0) return
         lastCols = cols
         lastRows = rows
+        // 启动期间 controller 持会话锁做准备，这里不探活也不重入建会话，完成后会按最新尺寸同步。
+        if (creatingSession) return
         val state = _uiState.value
         val activeId = state.activeSessionId
         if (activeId != null && controller.sessionAlive(activeId)) {
             resizeSession(activeId, cols, rows)
             return
         }
-        if (creatingSession) return
         if (activeId == null) {
             val target = projectTarget
             val reusable = state.sessions.lastOrNull {
@@ -242,7 +244,11 @@ internal class ConsoleStore(
                 )
             }
         }
-        _uiState.value.activeSessionId?.let { flushFrame(it) }
+        _uiState.value.activeSessionId?.let { next ->
+            // 切到的会话可能在后台期间错过了网格变化，先同步再出帧。
+            if (lastCols > 0 && lastRows > 0) resizeSession(next, lastCols, lastRows)
+            flushFrame(next)
+        }
     }
 
     /** 重启指定会话：终止后按原环境与原网格尺寸重开。 */
@@ -258,12 +264,23 @@ internal class ConsoleStore(
         synchronized(bufferLock) { buffers.remove(sessionId) }
         sessionSizes.remove(sessionId)
         _uiState.update { state ->
-            state.copy(sessions = state.sessions.filterNot { it.id == sessionId })
+            val sessions = state.sessions.filterNot { it.id == sessionId }
+            if (state.activeSessionId == sessionId) {
+                state.copy(
+                    sessions = sessions,
+                    activeSessionId = null,
+                    connected = false,
+                    exited = false,
+                    frame = ConsoleFrame(),
+                )
+            } else {
+                state.copy(sessions = sessions)
+            }
         }
         createSession(session.environment, size.first, size.second)
     }
 
-    /** 切换环境 tab：只改目标环境；有该环境的存活会话则切过去，否则由网格回调新建。 */
+    /** 切换环境 tab：有该环境的存活会话则切过去，否则立即按原网格新建。 */
     fun switchEnvironment(environment: TerminalEnvironment) {
         val state = _uiState.value
         if (state.environment == environment && state.activeSessionId != null) return
@@ -284,6 +301,7 @@ internal class ConsoleStore(
                     frame = ConsoleFrame(),
                 )
             }
+            if (lastCols > 0 && lastRows > 0) createSession(environment, lastCols, lastRows)
         }
     }
 
@@ -303,6 +321,12 @@ internal class ConsoleStore(
     fun sendKey(key: TerminalKey, modifiers: TerminalModifiers = TerminalModifiers.NONE) {
         val applicationCursorKeys = activeBuffer { it.applicationCursorKeys } ?: return
         write(TerminalKeyEncoder.key(key, modifiers, applicationCursorKeys))
+    }
+
+    /** 备用屏幕滚轮：程序开了鼠标上报就按鼠标滚轮发，否则按终端约定发方向键。 */
+    fun sendWheel(up: Boolean) {
+        val sequence = activeBuffer { it.mouseWheelSequence(up) } ?: return
+        write(sequence)
     }
 
     fun sendText(text: String, modifiers: TerminalModifiers = TerminalModifiers.NONE) {
@@ -387,6 +411,15 @@ internal class ConsoleStore(
                     lease?.release()
                     onExit(sessionId)
                 },
+                onSessionCreated = { sessionId ->
+                    // 读线程一启动就可能有窗口查询与首屏输出，先登记缓冲区再接输出。
+                    synchronized(bufferLock) {
+                        buffers.putIfAbsent(
+                            sessionId,
+                            TerminalScreenBuffer(cols, rows, SCROLLBACK_LINES).apply { applyTheme() },
+                        )
+                    }
+                },
             )
         } catch (failure: Throwable) {
             lease?.release()
@@ -399,12 +432,16 @@ internal class ConsoleStore(
                     if (!lease.attach(result.sessionId) || !controller.sessionAlive(result.sessionId)) {
                         controller.closeSession(result.sessionId)
                         sessionLeases.remove(result.sessionId)?.release()
+                        synchronized(bufferLock) { buffers.remove(result.sessionId) }
                         _uiState.update { it.copy(failMessage = appContext.getString(R.string.terminal_session_closed)) }
                         return
                     }
                 }
                 synchronized(bufferLock) {
-                    buffers[result.sessionId] = TerminalScreenBuffer(cols, rows, SCROLLBACK_LINES).apply { applyTheme() }
+                    buffers.putIfAbsent(
+                        result.sessionId,
+                        TerminalScreenBuffer(cols, rows, SCROLLBACK_LINES).apply { applyTheme() },
+                    )
                 }
                 sessionSizes[result.sessionId] = cols to rows
                 _uiState.update { state ->
@@ -417,6 +454,9 @@ internal class ConsoleStore(
                         frame = ConsoleFrame(),
                     )
                 }
+                // 进程在会话登记前进出时退出回调找不到条目，登记后补标并立即画出已有首屏。
+                if (!controller.sessionAlive(result.sessionId)) onExit(result.sessionId)
+                flushFrame(result.sessionId)
             }
             is ConsoleSessionController.OpenResult.Failed -> {
                 lease?.release()
@@ -446,11 +486,10 @@ internal class ConsoleStore(
     }
 
     private fun scheduleFlush(sessionId: String, delayMs: Long) {
-        if (flushScheduled) return
-        flushScheduled = true
+        if (!scheduledFlushes.add(sessionId)) return
         scope.launch {
             delay(delayMs)
-            flushScheduled = false
+            scheduledFlushes.remove(sessionId)
             flushFrame(sessionId)
         }
     }
@@ -464,6 +503,7 @@ internal class ConsoleStore(
                 cursorRow = current.cursorRow,
                 cursorCol = current.cursorCol,
                 cursorVisible = current.cursorVisible,
+                alternateScreen = current.alternateScreenActive,
             )
         }
         if (sessionId != _uiState.value.activeSessionId) return

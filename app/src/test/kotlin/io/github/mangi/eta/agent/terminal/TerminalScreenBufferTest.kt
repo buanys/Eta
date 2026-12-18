@@ -295,4 +295,38 @@ class TerminalScreenBufferTest {
         assertEquals("new", after[0].cells.joinToString("") { it.text }.trimEnd())
         assertTrue(after[1] === buffer.renderLines()[1])
     }
+
+    @Test
+    fun alternateScreenWheelReportsSgrMouseButtons() {
+        val buffer = TerminalScreenBuffer(cols = 80, rows = 24)
+        buffer.process("\u001B[?1049h\u001B[?1000h\u001B[?1006h")
+        assertTrue(buffer.alternateScreenActive)
+        assertEquals("\u001B[<64;41;13M", buffer.mouseWheelSequence(up = true))
+        assertEquals("\u001B[<65;41;13M", buffer.mouseWheelSequence(up = false))
+    }
+
+    @Test
+    fun alternateScreenWheelFallsBackToCursorKeys() {
+        val buffer = TerminalScreenBuffer(cols = 10, rows = 4)
+        buffer.process("\u001B[?1049h")
+        assertEquals("\u001B[A", buffer.mouseWheelSequence(up = true))
+        assertEquals("\u001B[B", buffer.mouseWheelSequence(up = false))
+        buffer.process("\u001B[?1h")
+        assertEquals("\u001BOA", buffer.mouseWheelSequence(up = true))
+        assertEquals("\u001BOB", buffer.mouseWheelSequence(up = false))
+        buffer.process("\u001B[?1007l")
+        assertEquals(null, buffer.mouseWheelSequence(up = true))
+    }
+
+    @Test
+    fun wheelIsIgnoredOnMainScreenAndAfterReset() {
+        val buffer = TerminalScreenBuffer(cols = 10, rows = 4)
+        assertFalse(buffer.alternateScreenActive)
+        assertEquals(null, buffer.mouseWheelSequence(up = true))
+        buffer.process("\u001B[?1049h")
+        assertTrue(buffer.alternateScreenActive)
+        buffer.process("\u001Bc")
+        assertFalse(buffer.alternateScreenActive)
+        assertEquals(null, buffer.mouseWheelSequence(up = true))
+    }
 }

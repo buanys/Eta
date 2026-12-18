@@ -2,7 +2,7 @@ package io.github.mangi.eta.ui.screens.terminal
 
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -177,10 +177,10 @@ internal fun ConsoleScreen(
             onGridSize = { cols, rows -> store.open(state.environment, cols, rows) },
             onReconnect = store::reconnect,
             onOpenEnvironment = onOpenEnvironment,
+            onWheel = store::sendWheel,
             modifier = Modifier
                 .weight(1f)
-                .consoleTextInput(inputSink, keyboard)
-                .pointerInput(keyboard) { detectTapGestures { keyboard.show() } },
+                .consoleTextInput(inputSink, keyboard),
         )
         Box(
             modifier = Modifier
@@ -238,6 +238,9 @@ internal fun ConsoleScreen(
 
 private val GRID_HORIZONTAL_PADDING = 8.dp
 
+/** 备用屏幕里每拖过一个行高的多少倍发一次滚轮；拖动是连续的，滚轮事件是离散的。 */
+private const val WHEEL_STEP_LINES = 2f
+
 /** 软键盘动画期间网格高度逐帧变化；停稳后再同步尺寸，避免程序被连续的 SIGWINCH 反复重绘。 */
 private const val RESIZE_SETTLE_MS = 120L
 
@@ -249,6 +252,7 @@ private fun ConsoleGrid(
     onGridSize: (cols: Int, rows: Int) -> Unit,
     onReconnect: () -> Unit,
     onOpenEnvironment: () -> Unit,
+    onWheel: (up: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -266,8 +270,27 @@ private fun ConsoleGrid(
     }
     val currentOnGridSize by rememberUpdatedState(onGridSize)
     val hasSession by rememberUpdatedState(state.activeSessionId != null)
+    val currentOnWheel by rememberUpdatedState(onWheel)
+    val alternateScreen = state.frame.alternateScreen
+    // 备用屏幕没有本地滚动历史可翻：拖动换算成滚轮/方向键发给 TUI 自己处理。
+    val wheelModifier = if (alternateScreen) {
+        val wheelStep = metrics.height * WHEEL_STEP_LINES
+        Modifier.pointerInput(wheelStep) {
+            val gesture = TerminalWheelGesture(wheelStep)
+            detectVerticalDragGestures(
+                onDragStart = { gesture.reset() },
+                onDragEnd = { gesture.reset() },
+                onDragCancel = { gesture.reset() },
+            ) { change, dragAmount ->
+                change.consume()
+                gesture.onDrag(dragAmount).forEach(currentOnWheel)
+            }
+        }
+    } else {
+        Modifier
+    }
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().then(wheelModifier)) {
         val cols = with(density) { ((maxWidth - GRID_HORIZONTAL_PADDING * 2).toPx() / metrics.width).toInt() }
         val rows = with(density) { (maxHeight.toPx() / metrics.height).toInt() }
         LaunchedEffect(cols, rows) {
@@ -302,6 +325,8 @@ private fun ConsoleGrid(
                     .nestedScroll(autoFollow.nestedScrollConnection)
                     .captureGlassBackdrop(if (buttonActive) listBackdrop else null),
                 contentPadding = PaddingValues(horizontal = GRID_HORIZONTAL_PADDING),
+                // 备用屏幕固定占满整屏，本地列表不再滚动；拖动走上面的滚轮手势。
+                userScrollEnabled = !frame.alternateScreen,
             ) {
                 itemsIndexed(
                     items = frame.lines,
