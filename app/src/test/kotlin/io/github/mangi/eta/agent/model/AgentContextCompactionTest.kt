@@ -105,8 +105,8 @@ class AgentContextCompactionTest {
     fun automaticCompactionPreservesIncrementalTranscriptAndLatestRequest() {
         val history = (1..8).flatMap { turn ->
             listOf(
-                AgentModelClient.ConversationMessage("user", "第 $turn 个任务"),
-                AgentModelClient.ConversationMessage("assistant", "事实 $turn ".repeat(2200)),
+                AgentModelClient.ConversationMessage("user", "第 $turn 个任务", messageId = "u-$turn"),
+                AgentModelClient.ConversationMessage("assistant", "事实 $turn ".repeat(2200), messageId = "a-$turn"),
             )
         }
         val events = mutableListOf<AgentEvent>()
@@ -368,30 +368,32 @@ class AgentContextCompactionTest {
     }
 
     @Test
-    fun explicitOverflowTriggersOneBoundedCompactionRetry() {
+    fun explicitOverflowFailsWithoutCompactionOrReplay() {
         var normalRequests = 0
         var summaryRequests = 0
-        val result = AgentModelClient.complete(
-            config,
-            "继续",
-            AgentModelClient.ToolExecutor { error("不应执行工具") },
-            history = history(),
-            provider = provider { request, emit ->
-                if (request.purpose == ProviderRequestPurpose.COMPACTION) {
-                    summaryRequests++
-                    response("之前的任务已完成。")
-                } else if (normalRequests++ == 0) {
-                    emit(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, 0, "失败思考"))
-                    throw AgentModelFailure("CONTEXT_OVERFLOW", false, "fixture")
-                } else {
-                    response("完成")
-                }
-            },
-        )
-        assertEquals("超限后应压缩并重发一次", 2, normalRequests)
-        assertEquals(1, summaryRequests)
-        assertEquals("完成", result.content)
-        assertTrue("重发不能带上一次失败尝试的思考", !result.reasoningContent.contains("失败思考"))
+        val failure = assertThrows(AgentModelExecutionException::class.java) {
+            AgentModelClient.complete(
+                config,
+                "继续",
+                AgentModelClient.ToolExecutor { error("不应执行工具") },
+                history = history(),
+                provider = provider { request, emit ->
+                    if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                        summaryRequests++
+                        response("之前的任务已完成。")
+                    } else if (normalRequests++ == 0) {
+                        emit(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, 0, "失败思考"))
+                        throw AgentModelFailure("CONTEXT_OVERFLOW", false, "fixture")
+                    } else {
+                        response("完成")
+                    }
+                },
+            )
+        }
+        assertEquals("CONTEXT_OVERFLOW", (failure.cause as AgentModelFailure).code)
+        assertEquals(1, normalRequests)
+        assertEquals(0, summaryRequests)
+        assertTrue(failure.transcript.isEmpty())
     }
 
     @Test
@@ -660,8 +662,8 @@ class AgentContextCompactionTest {
     fun compactionEventCarriesTriggerBudgetAndCutProvenance() {
         val history = (1..8).flatMap { turn ->
             listOf(
-                AgentModelClient.ConversationMessage("user", "第 $turn 个任务"),
-                AgentModelClient.ConversationMessage("assistant", "事实 $turn ".repeat(2200)),
+                AgentModelClient.ConversationMessage("user", "第 $turn 个任务", messageId = "u-$turn"),
+                AgentModelClient.ConversationMessage("assistant", "事实 $turn ".repeat(2200), messageId = "a-$turn"),
             )
         }
         val events = mutableListOf<AgentEvent>()
@@ -771,6 +773,9 @@ class AgentContextCompactionTest {
             assertNull(decoded.compaction)
             assertEquals(messages, decoded.messages)
         }
+    }
+
+    @Test
     fun manualCompactionOfSingleCompletedTurnDoesNotLeaveAnsweredUserDangling() {
         val singleTurn = listOf(
             AgentModelClient.ConversationMessage("user", "请排查内存泄漏"),
@@ -914,8 +919,8 @@ class AgentContextCompactionTest {
 
     private fun history() = (1..6).flatMap { turn ->
         listOf(
-            AgentModelClient.ConversationMessage("user", "问题 $turn"),
-            AgentModelClient.ConversationMessage("assistant", "事实 ".repeat(1000)),
+            AgentModelClient.ConversationMessage("user", "问题 $turn", messageId = "u-$turn"),
+            AgentModelClient.ConversationMessage("assistant", "事实 ".repeat(1000), messageId = "a-$turn"),
         )
     }
 

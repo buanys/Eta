@@ -246,7 +246,7 @@ internal class AgentContextSession(
                     operation,
                     "failed",
                     before,
-                    reasonCode = (failure as? AgentModelFailure)?.code ?: "CONTEXT_SUMMARY_FAILED",
+                    reasonCode = modelFailure?.code ?: "CONTEXT_SUMMARY_FAILED",
                     trigger = trigger,
                     windowTokens = window,
                     windowSource = windowSource,
@@ -257,10 +257,6 @@ internal class AgentContextSession(
                     } else {
                         "constraints=" + if (constraints.isEmpty()) "none" else "unverified"
                     },
-                    operationId = operation,
-                    phase = AgentEvent.ContextCompaction.PHASE_FAILED,
-                    tokensBefore = before,
-                    reasonCode = modelFailure?.code ?: "CONTEXT_SUMMARY_FAILED",
                     errorDetail = modelFailure?.message.orEmpty(),
                 ),
             )

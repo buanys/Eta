@@ -835,7 +835,7 @@ internal object AgentConversationStore {
             }
         }
 
-    private data class CompactionPayload(
+    internal data class CompactionPayload(
         val summaryText: String? = null,
         val coveredUserTurns: Int? = null,
         val outcome: CompactionOutcome? = null,
@@ -860,20 +860,22 @@ internal object AgentConversationStore {
             if (outcome != null) put("outcome", outcome.wireValue)
         }.toString()
     }
-}
-
-private fun decodeCompactionPayload(raw: String?): Pair<String?, Int?> {
-    val text = raw?.trim().orEmpty()
-    if (text.isEmpty()) return null to null
-    if (text.startsWith("{") && text.contains("\"$COMPACTION_PAYLOAD_SCHEMA_V1\"")) {
-        val parsed = runCatching { JSONObject(text) }.getOrNull()
-        if (parsed != null && parsed.optString("schema") == COMPACTION_PAYLOAD_SCHEMA_V1) {
-            val summary = parsed.optString("summary").takeIf(String::isNotBlank)
-            val turns = parsed.optInt("covered_turns", 0).takeIf { it > 0 }
-            return summary to turns
+    internal fun decodeCompactionPayload(raw: String?): CompactionPayload {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return CompactionPayload.Empty
+        if (text.startsWith("{") && text.contains("\"$COMPACTION_PAYLOAD_SCHEMA_V1\"")) {
+            val parsed = runCatching { JSONObject(text) }.getOrNull()
+            if (parsed != null && parsed.optString("schema") == COMPACTION_PAYLOAD_SCHEMA_V1) {
+                val summary = parsed.optString("summary").takeIf(String::isNotBlank)
+                val turns = parsed.optInt("covered_turns", 0).takeIf { it > 0 }
+                val outcome = CompactionOutcome.fromWireValue(
+                    parsed.optString("outcome").takeIf(String::isNotBlank),
+                )
+                return CompactionPayload(summaryText = summary, coveredUserTurns = turns, outcome = outcome)
+            }
         }
+        return CompactionPayload(summaryText = text)
     }
-    return text to null
 }
 
 /** 语音面板与主聊天共用同一套消息投影，避免两边显示不一致。 */
@@ -933,10 +935,10 @@ internal fun ConversationMessageEntity.toAgentChatMessageUi(): AgentChatMessageU
                 contextTokens
             } else null
             // 压缩摘要与覆盖轮数复用 argumentsSummary 列持久化，读回时必须解码，否则点胶囊看不到摘要。
-            val (storedSummary, storedCoveredTurns) = if (code == SystemNoticeCode.ContextCompaction) {
-                decodeCompactionPayload(argumentsSummary)
+            val compactionPayload = if (code == SystemNoticeCode.ContextCompaction) {
+                AgentConversationStore.decodeCompactionPayload(argumentsSummary)
             } else {
-                null to null
+                AgentConversationStore.CompactionPayload.Empty
             }
             SystemNoticeMessageUi(
                 id = id,
@@ -946,8 +948,8 @@ internal fun ConversationMessageEntity.toAgentChatMessageUi(): AgentChatMessageU
                 usage = noticeUsage,
                 archiveId = compactionArchiveId.orEmpty(),
                 tokensBefore = storedBefore,
-                summaryText = storedSummary,
-                coveredUserTurns = storedCoveredTurns,
+                summaryText = compactionPayload.summaryText,
+                coveredUserTurns = compactionPayload.coveredUserTurns,
             )
         }
 
