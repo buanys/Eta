@@ -318,7 +318,7 @@ internal fun LinuxEnvironmentScreen(
                 ArrowPreference(
                     title = stringResource(R.string.capability_workspace),
                     summary = stringResource(R.string.capability_workspace_summary),
-                    onClick = { onNavigate(AppRoute.Workspace) },
+                    onClick = { onNavigate(AppRoute.Workspace()) },
                 )
                 if (selectedBaseReady) {
                     ArrowPreference(

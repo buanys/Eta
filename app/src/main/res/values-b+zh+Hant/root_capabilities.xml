@@ -78,4 +78,25 @@
     <string name="capability_workspace_empty_summary">匯入檔案，或透過終端任務產生檔案</string>
     <string name="capability_workspace_file_export">%1$s · 點按匯出</string>
     <string name="settings_tools_list">工具清單</string>
+    <string name="project_files_title">專案檔案</string>
+    <string name="project_files_unbound_title">未綁定工作目錄</string>
+    <string name="project_files_unbound_summary">先在專案設定裡給這個專案綁定一個資料夾，才能在這裡看檔案和寫專案提示詞。</string>
+    <string name="project_files_missing_title">專案不存在</string>
+    <string name="project_files_missing_summary">可能已被刪除，返回重試。</string>
+    <string name="project_files_unreadable_title">無法存取專案目錄</string>
+    <string name="project_files_unreadable_summary">現在讀不到它綁定的目錄，檢查共用資料夾和環境後重試。</string>
+    <string name="project_files_empty_title">專案目錄裡還沒有檔案</string>
+    <string name="project_files_empty_summary">讓終端或對話產生檔案，或者直接編輯上面的專案提示詞。</string>
+    <string name="project_guide_title">專案提示詞</string>
+    <string name="project_guide_loading">正在讀取…</string>
+    <string name="project_guide_load_failed">讀取專案提示詞失敗</string>
+    <string name="project_guide_summary_existing">已識別 %1$s · 點按編輯</string>
+    <string name="project_guide_summary_missing">尚未建立 · 點按編輯（儲存為 AGENTS.md）</string>
+    <string name="project_guide_editor_title">編輯專案提示詞</string>
+    <string name="project_guide_editor_file">將儲存到 %1$s</string>
+    <string name="project_guide_editor_counter">%1$d / %2$d 字</string>
+    <string name="project_guide_editor_too_long">超過 %1$d 字，無法儲存</string>
+    <string name="project_guide_editor_truncated">檔案超過注入上限，只載入了前 %1$d 字；儲存會截斷原檔案。</string>
+    <string name="project_guide_saved">已儲存，下次對話生效</string>
+    <string name="project_guide_save_failed">儲存失敗，檔案可能在外部被改過</string>
 </resources>

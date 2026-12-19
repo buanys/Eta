@@ -79,9 +79,9 @@ internal object ProjectWorkingDirResolver {
  * 读取前验证规范路径未逃逸项目根目录，避免符号链接越界读取无关文件。
  */
 internal object ProjectInstructionLoader {
-    private val CANDIDATE_FILES = listOf("AGENTS.md", "CLAUDE.md")
+    internal val CANDIDATE_FILES = listOf("AGENTS.md", "CLAUDE.md")
     const val MAX_GUIDE_CHARS = 16_000
-    private const val MAX_GUIDE_BYTES = 64 * 1024
+    internal const val MAX_GUIDE_BYTES = 64 * 1024
 
     fun detectGuideFileName(directory: File?, rootFallbackPath: String? = null): String? {
         findGuideFile(directory)?.let { return it.name }

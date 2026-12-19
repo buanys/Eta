@@ -117,7 +117,7 @@ internal fun AgentAppShell(
     onProjectNewConversation: (String) -> Unit = {},
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
-    onOpenWorkspaceFiles: () -> Unit = {},
+    onOpenWorkspaceFiles: (String) -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
     onConversationsMoveToProject: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },

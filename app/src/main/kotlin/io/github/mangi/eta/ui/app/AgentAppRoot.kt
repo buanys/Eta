@@ -613,7 +613,7 @@ fun AgentAppRoot(
                     projectDeleteTarget = project
                 }
             },
-            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+            onOpenWorkspaceFiles = { projectId -> pushRoute(AppRoute.Workspace(projectId)) },
             onConversationMoveToProject = { conversation ->
                 moveToProjectRequest = MoveToProjectRequest(
                     conversations = listOf(conversation),
@@ -1374,7 +1374,7 @@ fun AgentAppRoot(
                                                         openAfterCreate = false,
                                                     )
                                                 },
-                                                onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+                                                onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace(project.id)) },
                                                 onOpenTerminal = { openTerminal(project) },
                                                 modifier = emptyModifier,
                                             )
@@ -1405,8 +1405,8 @@ fun AgentAppRoot(
                             )
                         }
                     }
-                    entry<AppRoute.Workspace>(swipeDismiss = activeSwipeDismiss) {
-                        WorkspaceScreen(onBack = ::popRoute)
+                    entry<AppRoute.Workspace>(swipeDismiss = activeSwipeDismiss) { route ->
+                        WorkspaceScreen(projectId = route.projectId, onBack = ::popRoute)
                     }
                     entry<AppRoute.Settings>(swipeDismiss = settingsEntrySwipeDismiss) {
                         // 待设置页退栈转场彻底卸载后再清空右栏栈，避免滑出动画期间闪回占位态。
@@ -2091,7 +2091,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.Home,
     is AppRoute.Browser,
     AppRoute.Terminal,
-    AppRoute.Workspace,
+    is AppRoute.Workspace,
     AppRoute.Settings,
     -> false
 

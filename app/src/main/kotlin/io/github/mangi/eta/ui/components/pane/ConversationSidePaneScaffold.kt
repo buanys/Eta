@@ -90,7 +90,7 @@ fun ConversationSidePaneScaffold(
     onProjectNewConversation: (String) -> Unit = {},
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
-    onOpenWorkspaceFiles: () -> Unit = {},
+    onOpenWorkspaceFiles: (String) -> Unit = {},
     onOpenTerminal: () -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},

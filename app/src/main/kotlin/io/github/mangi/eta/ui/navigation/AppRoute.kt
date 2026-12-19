@@ -128,7 +128,7 @@ sealed interface AppRoute : NavKey {
     data object SharedFolders : AppRoute
 
     @Serializable
-    data object Workspace : AppRoute
+    data class Workspace(val projectId: String? = null) : AppRoute
 
     @Serializable
     data class LinuxFiles(val distribution: String) : AppRoute

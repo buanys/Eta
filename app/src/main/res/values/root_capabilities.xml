@@ -79,4 +79,25 @@
     <string name="capability_workspace_empty_summary">Import files or generate them through terminal tasks</string>
     <string name="capability_workspace_file_export">%1$s · Tap to export</string>
     <string name="settings_tools_list">Tool list</string>
+    <string name="project_files_title">Project files</string>
+    <string name="project_files_unbound_title">No working folder bound</string>
+    <string name="project_files_unbound_summary">Bind a folder in project settings first; then files and the project prompt appear here.</string>
+    <string name="project_files_missing_title">Project not found</string>
+    <string name="project_files_missing_summary">It may have been deleted. Go back and try again.</string>
+    <string name="project_files_unreadable_title">Project folder unavailable</string>
+    <string name="project_files_unreadable_summary">The bound folder cannot be read right now. Check shared folders and environments, then retry.</string>
+    <string name="project_files_empty_title">No files in the project folder yet</string>
+    <string name="project_files_empty_summary">Generate files from the terminal or chat, or edit the project prompt above.</string>
+    <string name="project_guide_title">Project prompt</string>
+    <string name="project_guide_loading">Loading…</string>
+    <string name="project_guide_load_failed">Could not read the project prompt</string>
+    <string name="project_guide_summary_existing">%1$s detected · Tap to edit</string>
+    <string name="project_guide_summary_missing">Not created yet · Tap to edit (saved as AGENTS.md)</string>
+    <string name="project_guide_editor_title">Edit project prompt</string>
+    <string name="project_guide_editor_file">Saves to %1$s</string>
+    <string name="project_guide_editor_counter">%1$d / %2$d characters</string>
+    <string name="project_guide_editor_too_long">Over %1$d characters; cannot save</string>
+    <string name="project_guide_editor_truncated">The file exceeds the injection limit; only the first %1$d characters were loaded. Saving will truncate the file.</string>
+    <string name="project_guide_saved">Saved; applies to the next turn</string>
+    <string name="project_guide_save_failed">Save failed; the file may have changed outside the app</string>
 </resources>

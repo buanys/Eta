@@ -78,4 +78,25 @@
     <string name="capability_workspace_empty_summary">导入文件，或通过终端任务生成文件</string>
     <string name="capability_workspace_file_export">%1$s · 点按导出</string>
     <string name="settings_tools_list">工具列表</string>
+    <string name="project_files_title">项目文件</string>
+    <string name="project_files_unbound_title">未绑定工作目录</string>
+    <string name="project_files_unbound_summary">先在项目设置里给这个项目绑定一个文件夹，才能在这里看文件和写项目提示词。</string>
+    <string name="project_files_missing_title">项目不存在</string>
+    <string name="project_files_missing_summary">可能已被删除，返回重试。</string>
+    <string name="project_files_unreadable_title">无法访问项目目录</string>
+    <string name="project_files_unreadable_summary">现在读不到它绑定的目录，检查共享文件夹和环境后重试。</string>
+    <string name="project_files_empty_title">项目目录里还没有文件</string>
+    <string name="project_files_empty_summary">让终端或对话生成文件，或者直接编辑上面的项目提示词。</string>
+    <string name="project_guide_title">项目提示词</string>
+    <string name="project_guide_loading">正在读取…</string>
+    <string name="project_guide_load_failed">读取项目提示词失败</string>
+    <string name="project_guide_summary_existing">已识别 %1$s · 点按编辑</string>
+    <string name="project_guide_summary_missing">尚未创建 · 点按编辑（保存为 AGENTS.md）</string>
+    <string name="project_guide_editor_title">编辑项目提示词</string>
+    <string name="project_guide_editor_file">将保存到 %1$s</string>
+    <string name="project_guide_editor_counter">%1$d / %2$d 字</string>
+    <string name="project_guide_editor_too_long">超过 %1$d 字，无法保存</string>
+    <string name="project_guide_editor_truncated">文件超过注入上限，只载入了前 %1$d 字；保存会截断原文件。</string>
+    <string name="project_guide_saved">已保存，下次对话生效</string>
+    <string name="project_guide_save_failed">保存失败，文件可能在外部被改过</string>
 </resources>
