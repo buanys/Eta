@@ -142,6 +142,7 @@ import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxFilesScreen
+import io.github.mangi.eta.ui.screens.terminal.ProjectSpaceScreen
 import io.github.mangi.eta.ui.screens.terminal.SharedFoldersScreen
 import io.github.mangi.eta.ui.screens.terminal.TerminalEntryScreen
 import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
@@ -614,6 +615,7 @@ fun AgentAppRoot(
                 }
             },
             onOpenWorkspaceFiles = { projectId -> pushRoute(AppRoute.Workspace(projectId)) },
+            onOpenProjectSpace = { projectId -> pushRoute(AppRoute.ProjectSpace(projectId)) },
             onConversationMoveToProject = { conversation ->
                 moveToProjectRequest = MoveToProjectRequest(
                     conversations = listOf(conversation),
@@ -1408,6 +1410,9 @@ fun AgentAppRoot(
                     entry<AppRoute.Workspace>(swipeDismiss = activeSwipeDismiss) { route ->
                         WorkspaceScreen(projectId = route.projectId, onBack = ::popRoute)
                     }
+                    entry<AppRoute.ProjectSpace>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ProjectSpaceScreen(projectId = route.projectId, onBack = ::popRoute)
+                    }
                     entry<AppRoute.Settings>(swipeDismiss = settingsEntrySwipeDismiss) {
                         // 待设置页退栈转场彻底卸载后再清空右栏栈，避免滑出动画期间闪回占位态。
                         DisposableEffect(Unit) {
@@ -2092,6 +2097,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     is AppRoute.Browser,
     AppRoute.Terminal,
     is AppRoute.Workspace,
+    is AppRoute.ProjectSpace,
     AppRoute.Settings,
     -> false
 

@@ -100,4 +100,9 @@
     <string name="project_guide_editor_truncated">The file exceeds the injection limit; only the first %1$d characters were loaded. Saving will truncate the file.</string>
     <string name="project_guide_saved">Saved; applies to the next turn</string>
     <string name="project_guide_save_failed">Save failed; the file may have changed outside the app</string>
+    <string name="project_space_title">Project space</string>
+    <string name="project_space_missing_page_title">No project space page yet</string>
+    <string name="project_space_missing_page_summary">Tell the project\'s agent “Create the project space”; it will generate .eta/web/index.html, space.json, model docs, and progress.json by convention. Tap Refresh at the top right when done.</string>
+    <string name="project_space_refresh">Refresh</string>
+    <string name="project_space_expected_path">Expected path: %1$s/.eta/web/index.html</string>
 </resources>

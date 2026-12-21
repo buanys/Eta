@@ -99,4 +99,9 @@
     <string name="project_guide_editor_truncated">文件超过注入上限，只载入了前 %1$d 字；保存会截断原文件。</string>
     <string name="project_guide_saved">已保存，下次对话生效</string>
     <string name="project_guide_save_failed">保存失败，文件可能在外部被改过</string>
+    <string name="project_space_title">项目空间</string>
+    <string name="project_space_missing_page_title">还没有项目空间页面</string>
+    <string name="project_space_missing_page_summary">对项目里的 agent 说「创建项目空间」，它会按约定生成 .eta/web/index.html、space.json、模型文档和 progress.json；建好后点右上角刷新。</string>
+    <string name="project_space_refresh">刷新</string>
+    <string name="project_space_expected_path">约定路径：%1$s/.eta/web/index.html</string>
 </resources>

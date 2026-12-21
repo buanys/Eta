@@ -144,6 +144,8 @@ fun PageScaffold(
     title: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 为 true 时顶栏固定单行（标题在返回箭头右侧），不展开大标题，给内容让出纵向空间。 */
+    compactTitle: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable (Backdrop?) -> Unit = {},
     overlay: @Composable () -> Unit = {},
@@ -191,6 +193,7 @@ fun PageScaffold(
             AdaptiveTopAppBar(
                 title = title,
                 backdrop = if (isTopBarGlassActive) pageBackdrop else null,
+                expandable = !compactTitle && !rememberIsWideScreen(),
                 scrollBehavior = scrollBehavior,
                 isContentScrolled = isContentScrolled,
                 navigationIcon = { TopBarBackButton(onClick = onBack) },

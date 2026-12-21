@@ -56,6 +56,7 @@ class AppRouteSerializationTest {
             AppRoute.SharedFolders,
             AppRoute.Workspace(),
             AppRoute.Workspace("proj-1"),
+            AppRoute.ProjectSpace("proj-1"),
             AppRoute.LinuxFiles("alpine"),
             AppRoute.ModelProviders,
             AppRoute.CommunityCatalog,

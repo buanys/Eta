@@ -131,6 +131,9 @@ sealed interface AppRoute : NavKey {
     data class Workspace(val projectId: String? = null) : AppRoute
 
     @Serializable
+    data class ProjectSpace(val projectId: String) : AppRoute
+
+    @Serializable
     data class LinuxFiles(val distribution: String) : AppRoute
 
     @Serializable

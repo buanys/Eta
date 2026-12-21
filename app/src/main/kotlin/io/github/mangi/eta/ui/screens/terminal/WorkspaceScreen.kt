@@ -29,15 +29,14 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.project.ProjectWorkingDirResolver
-import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
-import io.github.mangi.eta.data.repository.ProjectRepository
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.state.GuideFileSnapshot
+import io.github.mangi.eta.ui.state.ProjectWorkspaceRootState
 import io.github.mangi.eta.ui.state.WorkspaceEntry
 import io.github.mangi.eta.ui.state.WorkspaceFileStore
+import io.github.mangi.eta.ui.state.resolveProjectWorkspaceRoot
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -256,18 +255,13 @@ private sealed interface ProjectWorkspaceState {
     data class Ready(val projectName: String, val rootPath: String) : ProjectWorkspaceState
 }
 
-private suspend fun resolveProjectWorkspace(context: Context, projectId: String): ProjectWorkspaceState {
-    val project = runCatching { ProjectRepository.get(context, projectId) }.getOrNull()
-        ?: return ProjectWorkspaceState.Missing
-    if (!project.hasWorkingDirectory) return ProjectWorkspaceState.Unbound
-    val resolved = runCatching {
-        ProjectWorkingDirResolver.resolve(project, TerminalExecutionContext.capture(context))
-    }.getOrNull()
-    val rootPath = resolved?.readableHostDir?.absolutePath?.takeIf { it.isNotBlank() }
-        ?: resolved?.androidCwd?.takeIf { it.isNotBlank() }
-        ?: return ProjectWorkspaceState.Unreadable
-    return ProjectWorkspaceState.Ready(project.name, rootPath)
-}
+private suspend fun resolveProjectWorkspace(context: Context, projectId: String): ProjectWorkspaceState =
+    when (val root = resolveProjectWorkspaceRoot(context, projectId)) {
+        ProjectWorkspaceRootState.Missing -> ProjectWorkspaceState.Missing
+        ProjectWorkspaceRootState.Unbound -> ProjectWorkspaceState.Unbound
+        ProjectWorkspaceRootState.Unreadable -> ProjectWorkspaceState.Unreadable
+        is ProjectWorkspaceRootState.Ready -> ProjectWorkspaceState.Ready(root.projectName, root.rootPath)
+    }
 
 @Composable
 private fun ProjectWorkspaceScreen(projectId: String, onBack: () -> Unit) {

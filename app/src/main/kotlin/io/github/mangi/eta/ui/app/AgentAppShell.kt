@@ -118,6 +118,7 @@ internal fun AgentAppShell(
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
     onOpenWorkspaceFiles: (String) -> Unit = {},
+    onOpenProjectSpace: (String) -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
     onConversationsMoveToProject: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
@@ -226,6 +227,7 @@ internal fun AgentAppShell(
                 onProjectEdit = onProjectEdit,
                 onProjectDelete = onProjectDelete,
                 onOpenWorkspaceFiles = onOpenWorkspaceFiles,
+                onOpenProjectSpace = onOpenProjectSpace,
                 onOpenTerminal = onOpenTerminal,
                 onConversationMoveToProject = onConversationMoveToProject,
                 onConversationRemoveFromProject = onConversationRemoveFromProject,
@@ -565,6 +567,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.Memory -> stringResource(R.string.route_memory)
     is AppRoute.LinuxEnvironment -> stringResource(R.string.route_linux_environment)
     is AppRoute.Workspace -> stringResource(R.string.capability_workspace)
+    is AppRoute.ProjectSpace -> stringResource(R.string.project_space_title)
     is AppRoute.SharedFolders -> stringResource(R.string.route_shared_folders)
     is AppRoute.LinuxFiles -> stringResource(R.string.route_linux_files)
     is AppRoute.ModelProviders -> stringResource(R.string.route_model_providers)

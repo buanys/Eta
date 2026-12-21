@@ -101,6 +101,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Bookmark
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.ExpandList
@@ -171,6 +172,7 @@ internal fun ConversationPanePanel(
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
     onOpenWorkspaceFiles: (String) -> Unit = {},
+    onOpenProjectSpace: (String) -> Unit = {},
     onOpenTerminal: () -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
@@ -509,6 +511,7 @@ internal fun ConversationPanePanel(
                                                     },
                                                     onEdit = { onProjectEdit(project.id) },
                                                     onOpenFiles = { onOpenWorkspaceFiles(project.id) },
+                                                    onOpenProjectSpace = { onOpenProjectSpace(project.id) },
                                                     onOpenTerminal = onOpenTerminal,
                                                     onDelete = { onProjectDelete(project.id) },
                                                 )
@@ -960,6 +963,7 @@ private fun PaneProjectRow(
     onNewConversation: () -> Unit,
     onEdit: () -> Unit,
     onOpenFiles: () -> Unit,
+    onOpenProjectSpace: () -> Unit,
     onOpenTerminal: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1112,6 +1116,14 @@ private fun PaneProjectRow(
                     onClick = {
                         showMenu = false
                         onOpenFiles()
+                    },
+                )
+                GlassPopupItem(
+                    text = stringResource(R.string.project_space_title),
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Document),
+                    onClick = {
+                        showMenu = false
+                        onOpenProjectSpace()
                     },
                 )
                 GlassPopupItem(

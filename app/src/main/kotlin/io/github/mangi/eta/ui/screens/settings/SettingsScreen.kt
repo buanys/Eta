@@ -940,6 +940,7 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     is AppRoute.Browser,
     AppRoute.Terminal,
     is AppRoute.Workspace,
+    is AppRoute.ProjectSpace,
     AppRoute.Settings,
     is AppRoute.MemoryType,
     -> null

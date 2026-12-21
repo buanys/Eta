@@ -99,4 +99,9 @@
     <string name="project_guide_editor_truncated">檔案超過注入上限，只載入了前 %1$d 字；儲存會截斷原檔案。</string>
     <string name="project_guide_saved">已儲存，下次對話生效</string>
     <string name="project_guide_save_failed">儲存失敗，檔案可能在外部被改過</string>
+    <string name="project_space_title">專案空間</string>
+    <string name="project_space_missing_page_title">還沒有專案空間頁面</string>
+    <string name="project_space_missing_page_summary">對專案裡的 agent 說「建立專案空間」，它會按約定產生 .eta/web/index.html、space.json、模型文件與 progress.json；建好後點右上角重新整理。</string>
+    <string name="project_space_refresh">重新整理</string>
+    <string name="project_space_expected_path">約定路徑：%1$s/.eta/web/index.html</string>
 </resources>

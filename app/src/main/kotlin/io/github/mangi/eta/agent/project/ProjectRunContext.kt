@@ -260,6 +260,10 @@ internal data class ProjectRunContext(
             }
             appendLine("</project_guide>")
         }
+        if (workingDir != null) {
+            appendLine()
+            append(ProjectSpaceSpec.buildSystemGuidance())
+        }
     }.trim()
 
     companion object {

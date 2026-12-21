@@ -239,5 +239,32 @@ class ProjectRunContextTest {
         assertTrue(guidance.contains("Keep answers concise."))
         assertTrue(guidance.contains("<project_guide file=\"AGENTS.md\">"))
         assertTrue(guidance.contains("Use Kotlin idioms."))
+        assertTrue(guidance.contains("<project_space>"))
+        assertTrue(guidance.contains(".eta/model/*.md"))
+        assertTrue(guidance.contains("progress.json"))
+        assertTrue(guidance.contains("status 只能是 todo、doing、review、done、skipped"))
+        assertTrue(guidance.contains("window.EtaSpace.writeFile(path, content)"))
+        assertTrue(guidance.contains("524288 字节"))
+        assertTrue(guidance.contains("/space/__eta/base.css"))
+        assertTrue(guidance.contains("不要再放标题栏"))
+        assertTrue(guidance.contains("/space/__eta/md.js"))
+        assertTrue(guidance.contains("EtaSpaceMarkdown.render(text)"))
+        assertTrue(guidance.contains("写页面前先定设计方向"))
+        assertTrue(guidance.contains("decisions.json"))
+        assertTrue(guidance.contains("answeredBy:\"user\""))
+        assertTrue(guidance.contains(".segmented"))
+        assertTrue(guidance.contains("模型为主，工作台为辅"))
+    }
+
+    @Test
+    fun projectSpaceGuidanceIsOmittedWithoutWorkingDirectory() {
+        val project = Project(
+            id = "p-topic",
+            name = "Topic Only",
+            workingDirKind = ProjectWorkingDirKind.NONE,
+        )
+        val runContext = ProjectRunContext(project = project, workingDir = null, guide = null)
+
+        assertFalse(runContext.buildSystemGuidance().contains("<project_space>"))
     }
 }
